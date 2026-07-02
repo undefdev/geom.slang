@@ -1,0 +1,41 @@
+# Compiles the geom test shaders to WGSL with the pinned known-good slangc
+# and validates the output with naga. See README.md ("Compiler") for why the
+# Slang version is pinned.
+name: validate
+
+on:
+  push:
+  pull_request:
+
+env:
+  SLANG_VERSION: 2026.9.1
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install slangc ${{ env.SLANG_VERSION }}
+        run: |
+          curl -fsSL -o /tmp/slang.tar.gz \
+            "https://github.com/shader-slang/slang/releases/download/v${SLANG_VERSION}/slang-${SLANG_VERSION}-linux-x86_64.tar.gz"
+          mkdir -p "$HOME/slang"
+          tar -xzf /tmp/slang.tar.gz -C "$HOME/slang"
+          slangc_path="$(find "$HOME/slang" -name slangc -type f | head -1)"
+          test -n "$slangc_path" || { echo "slangc not found in release archive" >&2; exit 1; }
+          dirname "$slangc_path" >> "$GITHUB_PATH"
+
+      - name: Cache naga-cli
+        id: cache-naga
+        uses: actions/cache@v4
+        with:
+          path: ~/.cargo/bin/naga
+          key: naga-cli-${{ runner.os }}-v1
+
+      - name: Install naga-cli
+        if: steps.cache-naga.outputs.cache-hit != 'true'
+        run: cargo install naga-cli --locked
+
+      - name: Validate
+        run: scripts/validate.sh
