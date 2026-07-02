@@ -234,10 +234,11 @@ public interface IShape3D {
     // here, so overrides apply through either call style.
 
     // Gradient via backward-mode autodiff: one reverse pass recovers all three
-    // partials, vs 6 SDF evals for central differences.
+    // partials, vs 6 SDF evals for central differences. Routed through the
+    // free `evalDistance3` relay — see the note on `evalDistance2` in §8.
     float3 gradient(float3 p) {
         var dp = diffPair(p);
-        __bwd_diff(this.distance)(dp, 1.0);
+        __bwd_diff(evalDistance3)(this, dp, 1.0);
         return dp.d;
     }
 
@@ -281,6 +282,11 @@ public interface IShape3D {
         return this.withSurfaceNormal(this.raymarchHit(ray, maxSteps, maxDist, surfaceEpsilon));
     }
 }
+
+// 3D counterpart of the `evalDistance2` relay (see §8): keeps `__bwd_diff`
+// off member methods to sidestep shader-slang/slang#11356.
+[Differentiable]
+float evalDistance3<S : IShape3D>(S shape, float3 p) { return shape.distance(p); }
 
 public struct Sphere : IShape3D {
     public float radius;

@@ -78,11 +78,16 @@ module.
 The known-good compiler is **Slang 2026.9.1** — the newest release that
 builds this library on all five targets (WGSL, GLSL, SPIR-V, HLSL, Metal).
 
-> ⚠️ **Do not build with Slang 2026.9.2 or 2026.10.** Both regress on
-> `__bwd_diff` of a member method — the exact pattern behind the library's
-> autodiff normals (`gradient`/`surfaceNormal`). Tracked upstream at
-> [shader-slang/slang#11356](https://github.com/shader-slang/slang/issues/11356);
-> re-test before moving past 2026.9.1.
+> ℹ️ Slang 2026.9.2 and 2026.10 break `__bwd_diff` of a member method
+> ([shader-slang/slang#11356](https://github.com/shader-slang/slang/issues/11356)),
+> which is the natural way to write the library's autodiff normals — and it is
+> what the online Slang playground runs. The library sidesteps the bug (the
+> `gradient` default methods differentiate free-function relays instead of
+> `this.distance`), so validation passes on 2026.7.1 / 2026.9.1 / 2026.9.2 /
+> 2026.10 and the playground bundles load on current compilers. 2026.9.1
+> remains the most-tested release. If you extend the library: never apply
+> `__bwd_diff`/`__fwd_diff` to a member method — route it through a free
+> generic function.
 
 A versioned install with a stable symlink makes the pin painless:
 

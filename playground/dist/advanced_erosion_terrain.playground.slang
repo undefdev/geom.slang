@@ -265,10 +265,18 @@ public interface IShape2D {
     // `gradient2(shape, p)` forwards here, so a shape can override it.
     float2 gradient(float2 p) {
         var dp = diffPair(p);
-        __bwd_diff(this.distance)(dp, 1.0);
+        __bwd_diff(evalDistance2)(this, dp, 1.0);
         return dp.d;
     }
 }
+
+// Free relay for the reverse pass in `IShape2D.gradient`. Applying
+// `__bwd_diff` directly to the member (`this.distance`) trips an upstream
+// compiler bug on Slang 2026.9.2+ ("unimplemented: assignment",
+// shader-slang/slang#11356); differentiating a free generic function that
+// calls the member sidesteps the broken path on every version we support.
+[Differentiable]
+float evalDistance2<S : IShape2D>(S shape, float2 p) { return shape.distance(p); }
 
 public struct Circle : IShape2D {
     public float radius;
@@ -774,10 +782,11 @@ public interface IShape3D {
     // here, so overrides apply through either call style.
 
     // Gradient via backward-mode autodiff: one reverse pass recovers all three
-    // partials, vs 6 SDF evals for central differences.
+    // partials, vs 6 SDF evals for central differences. Routed through the
+    // free `evalDistance3` relay — see the note on `evalDistance2` in §8.
     float3 gradient(float3 p) {
         var dp = diffPair(p);
-        __bwd_diff(this.distance)(dp, 1.0);
+        __bwd_diff(evalDistance3)(this, dp, 1.0);
         return dp.d;
     }
 
@@ -821,6 +830,11 @@ public interface IShape3D {
         return this.withSurfaceNormal(this.raymarchHit(ray, maxSteps, maxDist, surfaceEpsilon));
     }
 }
+
+// 3D counterpart of the `evalDistance2` relay (see §8): keeps `__bwd_diff`
+// off member methods to sidestep shader-slang/slang#11356.
+[Differentiable]
+float evalDistance3<S : IShape3D>(S shape, float3 p) { return shape.distance(p); }
 
 public struct Sphere : IShape3D {
     public float radius;
