@@ -1,0 +1,7 @@
+geom.slang
+Copyright 2026 Tarek Sabet
+
+Licensed under the Apache License, Version 2.0, with one exception:
+geom/src/erosion.slang is derived from Rune Skovbo Johansen's
+"Fast and Gorgeous Erosion Filter" and is licensed under the
+Mozilla Public License 2.0 (see that file's header).
