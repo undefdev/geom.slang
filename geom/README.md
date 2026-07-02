@@ -141,6 +141,8 @@ omitting it to take the `128` default needs Slang 2026.9.1+.)
 
 `playground/helix.slang` — hex cross-section extruded along a helix (no closed-form closest-point). User defines `Helix : ICurve3D { eval(t) -> float3(cos t, pitch*t, sin t) }` and the library handles the rest via per-pixel Newton solve.
 
+`playground/advanced_erosion_terrain.slang` — faithful port of Rune Skovbo Johansen's "Advanced Terrain Erosion Filter" Shadertoy: `fractalNoised2` seeds a heightfield, `erosionFilter2` carves it, and the filter's analytically tracked slopes (no autodiff pass needed) drive the normals, materials, and atmosphere.
+
 The hex demo uses these three lines:
 
 ```slang

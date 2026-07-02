@@ -15,7 +15,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$repo_root"
 
-demos=(playground/hex_height.slang playground/csg_2d.slang playground/raymarch_3d.slang playground/lit_3d.slang playground/landscape.slang playground/terrain_3d.slang playground/extruded_3d.slang playground/helix.slang)
+demos=(playground/hex_height.slang playground/csg_2d.slang playground/raymarch_3d.slang playground/lit_3d.slang playground/landscape.slang playground/terrain_3d.slang playground/extruded_3d.slang playground/helix.slang playground/advanced_erosion_terrain.slang)
 mkdir -p playground/dist
 
 # Filter the geom module once. Each demo appends after the same prelude.

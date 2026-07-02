@@ -50,7 +50,9 @@ no install, no build.
 Good starting points: `csg_2d` (typed CSG), `raymarch_3d` (lit 3D scene),
 `helix` (a user-defined parametric curve extruded into a solid — the library
 does the closest-point solve), `terrain_3d` (FBM heightfield, AD normals,
-Oklab altitude ramp, ACES).
+Oklab altitude ramp, ACES), and `advanced_erosion_terrain` (the erosion
+filter end-to-end — a faithful port of Rune Skovbo Johansen's Shadertoy,
+with the filter's analytically tracked slopes driving the shading).
 
 After editing library or demo sources, regenerate the bundles with
 `scripts/playground-bundle.sh`.
