@@ -22,11 +22,14 @@ let d   = (Circle(20.0) | Box2D(float2(15.0))).distance(p);   // operator CSG
 
 ## Why this library
 
-- **Autodiff-first.** Every primitive, operator, and transform that is
-  mathematically differentiable is marked `[Differentiable]`. Surface normals
-  come from one backward-mode pass through the SDF instead of six evaluations
-  of central differences, and the whole stack stays composable for
-  inverse-rendering and optimisation work.
+- **Autodiff-first.** Anything differentiable almost everywhere gets
+  `[Differentiable]`, kinks included — every `min` in a union and `abs` in a fold
+  fails only on a measure-zero set, and autodiff carries a subgradient through
+  (the ReLU-at-zero move), so almost-everywhere is enough. What stays out is code
+  with *dead* gradients (`floor`-based indexing) or hard branches, and it says so
+  in its doc comments. Surface normals come from one backward-mode pass through
+  the SDF instead of six central-difference evaluations, and the whole stack
+  stays composable for inverse-rendering and optimisation work.
 - **Two API styles, one codegen.** A functional layer (`sdCircle`,
   `opSmoothUnion`, …) and a typed-generic layer (`Circle`, `SmoothUnion2<A, B>`,
   operators `|`/`&`/`-`). Slang specialises the generics at compile time, so

@@ -121,7 +121,7 @@ omitting it to take the `128` default needs Slang 2026.9.1+.)
 - **Functional combinators take SDF distance values, not shapes.** `opSmoothUnion(d1, d2, k)` returns a distance you can feed into another operator.
 - **Functions taking a 2D point take it first.** `sdCircle(p, radius)`, `rotate2d(p, angle)`, etc.
 - **Named constants over magic numbers.** Rather than `0.86602540`, write `COS_30` or `apothem * COS_30`.
-- **`[Differentiable]` wherever the math is.** Every `sd*`, `op*`, typed shape, and pure transform supports forward and backward autodiff. A few helpers (`wrapAngle`, `repeat2d`, `hexAxialRound`, `safeNormalize`) are explicitly non-differentiable because they use `floor` or branches; their docstrings call this out.
+- **`[Differentiable]` wherever the math is — and "almost" counts.** Every `sd*`, `op*`, typed shape, and pure transform supports forward and backward autodiff, kinks and all: the `min` in a CSG union and `abs` in a symmetry fold fail only on a measure-zero set, and autodiff pushes a subgradient through them (the ReLU-at-zero move), so almost-everywhere differentiability is all you need. What stays out is code with *dead* gradients or hard branches (`wrapAngle`, `repeat2d`, `hexAxialRound`, `safeNormalize` — `floor`/branch based); their docstrings call this out.
 
 ## Examples
 
