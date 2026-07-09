@@ -1282,6 +1282,11 @@ public Quat quatFromTo(float3 from, float3 to) {
         let axis = normalize(cross(from, ortho));
         return Quat(float4(axis, 0));
     }
+    // The unnormalised quaternion mapping `from` onto `to` is
+    // (cross(from, to), 1 + dot); its norm works out to exactly
+    // sqrt(2(1 + d)). Compute that once as `s` and reuse it to normalise both
+    // parts (axis / s, s / 2) -- cheaper than assembling the 4-vector and
+    // calling normalize, which would recompute the same magnitude.
     let axis = cross(from, to);
     let s = sqrt((1.0 + d) * 2.0);
     return Quat(float4(axis / s, s * 0.5));
@@ -1458,6 +1463,10 @@ public float2 rayBoxIntersection(float3 ro, float3 rd, float3 boxSize, out float
         outNormal = float3(0.0);
         return float2(-1.0, -1.0);
     }
+    // Entry normal: the face hit is the axis whose near-plane t (t1) was the
+    // largest. Each `step` product is 1 only on that axis (its t1 >= both
+    // others on each of the two comparisons), 0 elsewhere; `-sign(rd)` flips
+    // the surviving axis to point back toward the incoming ray.
     outNormal = -sign(rd) * step(t1.yzx, t1.xyz) * step(t1.zxy, t1.xyz);
     return float2(tN, tF);
 }
@@ -1492,6 +1501,11 @@ public float phaseRayleigh(float costh) {
     return 3.0 * (1.0 + costh * costh) / (16.0 * PI);
 }
 
+// Schlick's cheap approximation to the Henyey-Greenstein phase function.
+// `g` is the asymmetry parameter in (-1, 1); `k = 1.55g - 0.55g^3` remaps it
+// to Schlick's coefficient. The clamp at 0.9381 is exact, not a fudge: it's
+// the `g` at which `k` reaches 1 (the root of 1.55g - 0.55g^3 = 1), and past
+// it the `(1 - k^2)` numerator would go negative and invert the lobe.
 [Differentiable]
 public float phaseMie(float costh, float g) {
     let gc = min(g, 0.9381);
@@ -1533,7 +1547,7 @@ public float blinnPhongSpecular(float3 n, float3 v, float3 l, float shininess) {
 [Differentiable]
 public float3 fresnelSchlick(float3 f0, float cosTheta) {
     let t = 1.0 - saturate(cosTheta);
-    return f0 + (float3(1.0) - f0) * (t * t * t * t * t);
+    return f0 + (float3(1.0) - f0) * pow5(t);
 }
 
 // GGX / Trowbridge-Reitz normal distribution. `roughness` ∈ (0, 1].
@@ -1588,6 +1602,12 @@ public float3 pbrMetallicRoughness(
 // Filament/Shadertoy-style helpers used by the terrain demos. These keep the
 // original equations exposed directly for ports that already work in terms of
 // NoV/NoL/NoH/LoH and linear roughness.
+// Written as explicit multiplies rather than `pow(x, 5)` for the derivative's
+// sake. Autodiff of `pow(x, y)` uses the general rule (`pow*y/x` and
+// `pow*log(x)`), which divides by x and takes log(x) -- both NaN at x = 0. Here
+// x is `1 - VoH`, which is exactly 0 at head-on incidence, so the pow form would
+// produce NaN gradients. The multiply chain differentiates to a finite 5*x^4
+// everywhere (and costs 3 muls instead of a transcendental on the value path).
 [Differentiable]
 public float pow5(float x) {
     let x2 = x * x;
@@ -2008,7 +2028,8 @@ public float4 phacelleNoise2(
             var w   = exp(-sq * 2.0);
             // Subtract a small bias so the falloff actually reaches 0 by
             // ~dist 1.5 — removes faint grid lines without distorting the
-            // bulk of the interpolation.
+            // bulk of the interpolation. The value is the weight at that
+            // distance: exp(-2 * 1.5^2) = exp(-4.5) ≈ 0.01111.
             w = max(0.0, w - 0.01111);
             weightSum += w;
             let waveInput = dot(v, sideDir) + phaseOffset;
@@ -2200,6 +2221,14 @@ public ErosionResult erosionFilter2<let OCTAVES: int>(
 // All `rgb` here is *linear-light* RGB unless otherwise noted. sRGB ↔ Linear
 // helpers below convert the gamma-encoded display space to/from linear.
 
+// Branchless RGB<->HSV (Sam Hocevar / lolengine, popularised by iq). The two
+// `lerp`+`step` stages in `rgbToHsv` are a tiny sorting network that extracts
+// the max/min channel without branching: the first orders (g, b), the second
+// slots r into place, leaving q.x = max channel and min(q.w, q.y) = min. Hue
+// then falls out of which channel won. `hsvToRgb` is the inverse -- fold the
+// hue into three phase-shifted ramps and scale by saturation/value. Terse by
+// design; edit with care.
+// ref: https://lolengine.net/blog/2013/07/27/rgb-to-hsv-in-glsl
 public float3 rgbToHsv(float3 c) {
     let pK = float4(0.0, -1.0/3.0, 2.0/3.0, -1.0);
     let p = lerp(float4(c.bg, pK.wz), float4(c.gb, pK.xy), step(c.b, c.g));
@@ -2338,6 +2367,9 @@ public float3 acesTonemap(float3 x) {
 // apply linearToSrgb after this one).
 [Differentiable]
 public float3 filmicTonemap(float3 c) {
+    // 0.004 is the black point: crush near-black to 0 before the curve so the
+    // toe doesn't lift shadows. The 6.2 / 0.5 / 1.7 / 0.06 coefficients are
+    // HBD's published fit (with baked-in sRGB gamma — see the note above).
     let x = max(float3(0.0), c - float3(0.004));
     return (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);
 }

@@ -4,6 +4,14 @@ implementing geom;
 // All `rgb` here is *linear-light* RGB unless otherwise noted. sRGB ↔ Linear
 // helpers below convert the gamma-encoded display space to/from linear.
 
+// Branchless RGB<->HSV (Sam Hocevar / lolengine, popularised by iq). The two
+// `lerp`+`step` stages in `rgbToHsv` are a tiny sorting network that extracts
+// the max/min channel without branching: the first orders (g, b), the second
+// slots r into place, leaving q.x = max channel and min(q.w, q.y) = min. Hue
+// then falls out of which channel won. `hsvToRgb` is the inverse -- fold the
+// hue into three phase-shifted ramps and scale by saturation/value. Terse by
+// design; edit with care.
+// ref: https://lolengine.net/blog/2013/07/27/rgb-to-hsv-in-glsl
 public float3 rgbToHsv(float3 c) {
     let pK = float4(0.0, -1.0/3.0, 2.0/3.0, -1.0);
     let p = lerp(float4(c.bg, pK.wz), float4(c.gb, pK.xy), step(c.b, c.g));
@@ -142,6 +150,9 @@ public float3 acesTonemap(float3 x) {
 // apply linearToSrgb after this one).
 [Differentiable]
 public float3 filmicTonemap(float3 c) {
+    // 0.004 is the black point: crush near-black to 0 before the curve so the
+    // toe doesn't lift shadows. The 6.2 / 0.5 / 1.7 / 0.06 coefficients are
+    // HBD's published fit (with baked-in sRGB gamma — see the note above).
     let x = max(float3(0.0), c - float3(0.004));
     return (x * (6.2 * x + 0.5)) / (x * (6.2 * x + 1.7) + 0.06);
 }

@@ -33,7 +33,7 @@ public float blinnPhongSpecular(float3 n, float3 v, float3 l, float shininess) {
 [Differentiable]
 public float3 fresnelSchlick(float3 f0, float cosTheta) {
     let t = 1.0 - saturate(cosTheta);
-    return f0 + (float3(1.0) - f0) * (t * t * t * t * t);
+    return f0 + (float3(1.0) - f0) * pow5(t);
 }
 
 // GGX / Trowbridge-Reitz normal distribution. `roughness` ∈ (0, 1].
@@ -88,6 +88,12 @@ public float3 pbrMetallicRoughness(
 // Filament/Shadertoy-style helpers used by the terrain demos. These keep the
 // original equations exposed directly for ports that already work in terms of
 // NoV/NoL/NoH/LoH and linear roughness.
+// Written as explicit multiplies rather than `pow(x, 5)` for the derivative's
+// sake. Autodiff of `pow(x, y)` uses the general rule (`pow*y/x` and
+// `pow*log(x)`), which divides by x and takes log(x) -- both NaN at x = 0. Here
+// x is `1 - VoH`, which is exactly 0 at head-on incidence, so the pow form would
+// produce NaN gradients. The multiply chain differentiates to a finite 5*x^4
+// everywhere (and costs 3 muls instead of a transcendental on the value path).
 [Differentiable]
 public float pow5(float x) {
     let x2 = x * x;

@@ -19,6 +19,10 @@ public float2 rayBoxIntersection(float3 ro, float3 rd, float3 boxSize, out float
         outNormal = float3(0.0);
         return float2(-1.0, -1.0);
     }
+    // Entry normal: the face hit is the axis whose near-plane t (t1) was the
+    // largest. Each `step` product is 1 only on that axis (its t1 >= both
+    // others on each of the two comparisons), 0 elsewhere; `-sign(rd)` flips
+    // the surviving axis to point back toward the incoming ray.
     outNormal = -sign(rd) * step(t1.yzx, t1.xyz) * step(t1.zxy, t1.xyz);
     return float2(tN, tF);
 }
@@ -53,6 +57,11 @@ public float phaseRayleigh(float costh) {
     return 3.0 * (1.0 + costh * costh) / (16.0 * PI);
 }
 
+// Schlick's cheap approximation to the Henyey-Greenstein phase function.
+// `g` is the asymmetry parameter in (-1, 1); `k = 1.55g - 0.55g^3` remaps it
+// to Schlick's coefficient. The clamp at 0.9381 is exact, not a fudge: it's
+// the `g` at which `k` reaches 1 (the root of 1.55g - 0.55g^3 = 1), and past
+// it the `(1 - k^2)` numerator would go negative and invert the lobe.
 [Differentiable]
 public float phaseMie(float costh, float g) {
     let gc = min(g, 0.9381);

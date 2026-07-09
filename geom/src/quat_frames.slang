@@ -49,6 +49,11 @@ public Quat quatFromTo(float3 from, float3 to) {
         let axis = normalize(cross(from, ortho));
         return Quat(float4(axis, 0));
     }
+    // The unnormalised quaternion mapping `from` onto `to` is
+    // (cross(from, to), 1 + dot); its norm works out to exactly
+    // sqrt(2(1 + d)). Compute that once as `s` and reuse it to normalise both
+    // parts (axis / s, s / 2) -- cheaper than assembling the 4-vector and
+    // calling normalize, which would recompute the same magnitude.
     let axis = cross(from, to);
     let s = sqrt((1.0 + d) * 2.0);
     return Quat(float4(axis / s, s * 0.5));

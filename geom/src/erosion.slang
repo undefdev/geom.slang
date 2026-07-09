@@ -135,7 +135,8 @@ public float4 phacelleNoise2(
             var w   = exp(-sq * 2.0);
             // Subtract a small bias so the falloff actually reaches 0 by
             // ~dist 1.5 — removes faint grid lines without distorting the
-            // bulk of the interpolation.
+            // bulk of the interpolation. The value is the weight at that
+            // distance: exp(-2 * 1.5^2) = exp(-4.5) ≈ 0.01111.
             w = max(0.0, w - 0.01111);
             weightSum += w;
             let waveInput = dot(v, sideDir) + phaseOffset;
