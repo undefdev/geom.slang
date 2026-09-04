@@ -47,6 +47,40 @@ public static const float TAN_60     = SQRT3;
 [Differentiable] public float lengthSquared(float2 v)  { return dot(v, v); }
 [Differentiable] public float lengthSquared(float3 v)  { return dot(v, v); }
 
+// `length` with an exact autodiff derivative. Slang's core-module `sqrt`
+// derivative is floored (`0.5 / sqrt(max(1e-7, x))`), so the gradient of the
+// builtin `length(v)` shrinks linearly toward 0 for |v| below ~3e-4 instead of
+// staying unit length. In an SDF the vector handed to `length` usually has
+// magnitude equal to the distance to the surface (`length(max(q, 0))` in a
+// box, the folded edge offset in the hexagons), so every sphere-traced hit
+// point (d < surfaceEpsilon) sits inside that band and the raw `gradient()`
+// comes back under-scaled. `surfaceNormal` survives because it normalises;
+// `gradient` does not. Same value as `length`; derivative v / |v|, and 0 at
+// v = 0 (a valid subgradient, like `abs` at 0). Use it wherever the argument's
+// magnitude is the distance being returned.
+DifferentialPair<float> exactLength2Fwd(DifferentialPair<float2> dp) {
+    let l = length(dp.p);
+    return diffPair(l, l > 0.0 ? dot(dp.p, dp.d) / l : 0.0);
+}
+DifferentialPair<float> exactLength3Fwd(DifferentialPair<float3> dp) {
+    let l = length(dp.p);
+    return diffPair(l, l > 0.0 ? dot(dp.p, dp.d) / l : 0.0);
+}
+void exactLength2Bwd(inout DifferentialPair<float2> dp, float dOut) {
+    let l = length(dp.p);
+    dp = diffPair(dp.p, l > 0.0 ? dp.p * (dOut / l) : float2(0.0));
+}
+void exactLength3Bwd(inout DifferentialPair<float3> dp, float dOut) {
+    let l = length(dp.p);
+    dp = diffPair(dp.p, l > 0.0 ? dp.p * (dOut / l) : float3(0.0));
+}
+[ForwardDerivative(exactLength2Fwd)]
+[BackwardDerivative(exactLength2Bwd)]
+public float exactLength(float2 v) { return length(v); }
+[ForwardDerivative(exactLength3Fwd)]
+[BackwardDerivative(exactLength3Bwd)]
+public float exactLength(float3 v) { return length(v); }
+
 // Returns the scalar z-component of the 3D cross product.
 [Differentiable] public float cross2d(float2 a, float2 b) {
     return a.x * b.y - a.y * b.x;
