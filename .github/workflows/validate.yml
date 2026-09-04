@@ -1,6 +1,7 @@
-# Compiles the geom test shaders to WGSL with the pinned known-good slangc
-# and validates the output with naga. See README.md ("Compiler") for why the
-# Slang version is pinned.
+# Compiles the geom test shaders to all five targets with the pinned
+# known-good slangc and validates the WGSL with naga. See README.md
+# ("Compiler") for why the Slang version is pinned. naga is pinned too so the
+# cache key below actually identifies the binary it stores.
 name: validate
 
 on:
@@ -9,6 +10,7 @@ on:
 
 env:
   SLANG_VERSION: 2026.9.1
+  NAGA_VERSION: 30.0.1
 
 jobs:
   validate:
@@ -31,11 +33,11 @@ jobs:
         uses: actions/cache@v4
         with:
           path: ~/.cargo/bin/naga
-          key: naga-cli-${{ runner.os }}-v1
+          key: naga-cli-${{ env.NAGA_VERSION }}-${{ runner.os }}
 
       - name: Install naga-cli
         if: steps.cache-naga.outputs.cache-hit != 'true'
-        run: cargo install naga-cli --locked
+        run: cargo install naga-cli --version "$NAGA_VERSION" --locked
 
       - name: Validate
         run: scripts/validate.sh

@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
-# Compile geom shader tests to WGSL and validate them with naga.
+# Compile the geom test shaders to every supported target (WGSL, GLSL, SPIR-V,
+# HLSL, Metal) and validate the WGSL with naga. The other four targets have no
+# free validator on PATH, so a clean slangc run is the check there.
 
 set -euo pipefail
 
@@ -23,16 +25,24 @@ fi
 mkdir -p build/geom
 test_names=(compile_test robustness_test)
 test_entries=(fsTest fsRobustness)
+targets=(wgsl glsl spirv hlsl metal)
+extensions=(wgsl glsl spv hlsl metal)
 
 for i in "${!test_names[@]}"; do
     test_name="${test_names[$i]}"
     entry="${test_entries[$i]}"
-    out="build/geom/${test_name}.wgsl"
 
-    "$slangc" "geom/tests/${test_name}.slang" -I geom \
-        -target wgsl -entry "$entry" -stage fragment \
-        -o "$out"
+    for j in "${!targets[@]}"; do
+        target="${targets[$j]}"
+        out="build/geom/${test_name}.${extensions[$j]}"
 
-    naga "$out"
-    printf "  ok    %s\n" "$out"
+        "$slangc" "geom/tests/${test_name}.slang" -I geom \
+            -target "$target" -entry "$entry" -stage fragment \
+            -o "$out"
+
+        if [[ "$target" == wgsl ]]; then
+            naga "$out"
+        fi
+        printf "  ok    %-6s %s\n" "$target" "$out"
+    done
 done
