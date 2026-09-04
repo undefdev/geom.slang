@@ -87,7 +87,11 @@ public float exactLength(float3 v) { return length(v); }
 }
 
 // Normalises but returns `fallback` if the input is too small for `rsqrt` to
-// be numerically stable. Not [Differentiable]: the branch is awkward.
+// be numerically stable. Deliberately not [Differentiable] — branches are fine
+// for autodiff; the problem is the fallback. Below the threshold the result is
+// an arbitrary constant with no meaningful derivative, so marking this would
+// silently hand back a zero gradient there. Callers that need AD should
+// normalise explicitly where the input is known to be non-degenerate.
 public float2 safeNormalize(float2 v, float2 fallback) {
     let lenSq = dot(v, v);
     return lenSq > 1e-20 ? v * rsqrt(lenSq) : fallback;
@@ -99,10 +103,13 @@ public float3 safeNormalize(float3 v, float3 fallback) {
 
 // ─── 4. Angle / coord conversions ──────────────────────────────────────────
 
-// Wraps an angle to [-π, π) — round-half-up maps +π to -π. Not
-// [Differentiable]: `floor` isn't.
+// Wraps an angle to [-π, π) — round-half-up maps +π to -π. Differentiable:
+// the period index from `floor` is piecewise constant (hence `no_diff`), so
+// the derivative is exactly 1 everywhere except at the wrap boundary, where
+// autodiff pushes through a subgradient.
+[Differentiable]
 public float wrapAngle(float theta) {
-    return theta - TAU * floor(theta / TAU + 0.5);
+    return theta - TAU * no_diff(floor(theta / TAU + 0.5));
 }
 
 [Differentiable]
@@ -132,7 +139,8 @@ public float2 rotate2d(float2 p, float angle) {
 
 // Fold the negative-`axisNormal` half-plane onto the positive side: mirror
 // symmetry across the line through the origin with normal `axisNormal`
-// (hg_sdf `pMirror`). Points already on the +side are unchanged, so model a
+// (hg_sdf `pReflect` with offset 0 — hg_sdf's `pMirror` is the 1D
+// `abs(p) - dist`). Points already on the +side are unchanged, so model a
 // shape there and it appears reflected on the other side. `axisNormal` must be
 // unit length. Differentiable — the `min` carries a subgradient at the fold.
 [Differentiable]
@@ -141,8 +149,12 @@ public float2 mirror2d(float2 p, float2 axisNormal) {
 }
 
 // Result is centred on each cell (range [-period/2, period/2)). Pair with an
-// SDF to tile it across the plane. Not [Differentiable]: `floor` isn't.
+// SDF to tile it across the plane. Differentiable: the cell index from `floor`
+// is piecewise constant (hence `no_diff`), so the Jacobian in `p` is the
+// identity everywhere except on cell boundaries, where autodiff pushes through
+// a subgradient — a tiled shape's `gradient()` is just the inner shape's.
+[Differentiable]
 public float2 repeat2d(float2 p, float2 period) {
-    return p - period * floor(p / period + 0.5);
+    return p - period * no_diff(floor(p / period + 0.5));
 }
 
