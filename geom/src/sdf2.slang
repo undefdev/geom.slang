@@ -12,14 +12,14 @@ public float sdSegment(float2 p, float2 a, float2 b) {
     let pa = p - a;
     let ba = b - a;
     let h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-20));
-    return length(pa - ba * h);
+    return exactLength(pa - ba * h);
 }
 
 // Axis-aligned box centred at origin, full size = 2 * halfSize.
 [Differentiable]
 public float sdBox(float2 p, float2 halfSize) {
     let q = abs(p) - halfSize;
-    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0);
+    return exactLength(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0);
 }
 
 [Differentiable]
@@ -43,7 +43,7 @@ public float sdHexagonPointy(float2 pIn, float apothem) {
     var p = abs(pIn);
     p = p - 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
     p = p - float2(apothem, clamp(p.y, -k.z * apothem, k.z * apothem));
-    return length(p) * sign(p.x);
+    return exactLength(p) * sign(p.x);
 }
 
 // Flat-top regular hexagon. apothem = perpendicular distance centre → flat edge.
@@ -56,7 +56,7 @@ public float sdHexagonFlat(float2 pIn, float apothem) {
     var p = abs(pIn);
     p = p - 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
     p = p - float2(clamp(p.x, -k.z * apothem, k.z * apothem), apothem);
-    return length(p) * sign(p.y);
+    return exactLength(p) * sign(p.y);
 }
 
 // Regular n-gon centred at origin with one vertex along +y (n = 6 matches
@@ -78,7 +78,7 @@ public float sdRegularPolygon(float2 p, float circumradius, int sides) {
     var q = length(p) * float2(cos(bn), abs(sin(bn)));
     q = q - circumradius * acs;
     q.y = q.y + clamp(-q.y, 0.0, circumradius * acs.y);
-    return length(q) * sign(q.x);
+    return exactLength(q) * sign(q.x);
 }
 
 // ─── 7. 2D CSG operators ───────────────────────────────────────────────────
@@ -389,21 +389,31 @@ public float hexAxialDistance(float2 axialA, float2 axialB) {
 
 // ─── 11. Debug / shading helpers ───────────────────────────────────────────
 
+// Same value as `smoothstep`, which has no registered derivative in Slang.
+[Differentiable]
+float smoothstepDiff(float e0, float e1, float x) {
+    let t = saturate((x - e0) / (e1 - e0));
+    return t * t * (3.0 - 2.0 * t);
+}
+
 // Returned colour is premultiplied by alpha — composite over a background
 // with `bg * (1.0 - fill.a) + fill.rgb`. (Don't un-premultiply with
 // `fill.rgb / fill.a`: alpha is 0 over most of the screen → NaN.)
+[Differentiable]
 public float4 fillSdf(float d, float3 color, float aaWidth) {
-    let alpha = 1.0 - smoothstep(-aaWidth * 0.5, aaWidth * 0.5, d);
+    let alpha = 1.0 - smoothstepDiff(-aaWidth * 0.5, aaWidth * 0.5, d);
     return float4(color * alpha, alpha);
 }
 
+[Differentiable]
 public float4 strokeSdf(float d, float3 color, float halfThickness, float aaWidth) {
     let band = abs(d) - halfThickness;
-    let alpha = 1.0 - smoothstep(-aaWidth * 0.5, aaWidth * 0.5, band);
+    let alpha = 1.0 - smoothstepDiff(-aaWidth * 0.5, aaWidth * 0.5, band);
     return float4(color * alpha, alpha);
 }
 
 // Diverging ramp: inside → blue, contour → white, outside → red.
+[Differentiable]
 public float3 vizSdf(float d, float scale) {
     let t = saturate(0.5 + 0.5 * d / scale);
     let inside  = float3(0.10, 0.30, 0.85);
