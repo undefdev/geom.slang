@@ -111,7 +111,8 @@ public struct Polyline3D<let N: int> : IPath3D {
             seg.b = points[i + 1];
             seg.upHint = upHint;
             let q = seg.query(p);
-            // 3D distance from p to this segment, squared.
+            // Nearest centreline segment wins; the section is not min'd across
+            // segments, so wide non-circular sections can seam near joints.
             let sq = dot(q.perpCoords, q.perpCoords) + q.alongDist * q.alongDist;
             if (sq < bestSq) {
                 bestSq = sq;
@@ -131,7 +132,7 @@ public struct Extruded<P: IPath3D, S: IShape2D> : IShape3D {
     public float distance(float3 p) {
         let q = path.query(p);
         let q2 = float2(section.distance(q.perpCoords), q.alongDist);
-        return min(max(q2.x, q2.y), 0.0) + length(max(q2, float2(0.0)));
+        return min(max(q2.x, q2.y), 0.0) + exactLength(max(q2, float2(0.0)));
     }
 }
 
@@ -140,37 +141,38 @@ public Extruded<P, S> extruded<P: IPath3D, S: IShape2D>(P path, S section) {
 }
 
 // ─── 27. Parametric curves (Newton + autodiff) ─────────────────────────────
-// `ICurve3D` is a parametric curve `c : float -> float3`. Implementations mark
-// `eval` as [Differentiable] so users define their curve in the natural form
-// and we get tangents for free.
-//
-// `ParametricCurve3D<C>` is an `IPath3D` that solves closest-point-on-curve
-// per pixel via two phases: (1) bracket sampling — evaluate `eval` at 16
-// equispaced t values and pick the closest as the initial guess; (2) Newton
-// iterations using finite-difference tangent + curvature to refine. After
-// convergence, `t*` is `detach()`ed so the surrounding autodiff sees it as
-// a constant — standard "implicit differentiation" trick from differentiable
-// optimisation: at the optimum, ∂t*/∂p doesn't actually contribute to the
-// SDF gradient, so detaching is mathematically correct.
-//
-// Slang note: we'd prefer `__fwd_diff(curve.eval)` for the tangent, but the
-// compiler asserts (`paramCount == callArgCount`) when `__fwd_diff` is applied
-// to a method on a generic param constrained to an interface — the bare call
-// site triggers it; no enclosing loop or `[Differentiable]` context required.
-// Finite differences keep the solve generic while still giving us the curvature
-// term needed for stable Newton convergence.
-// Tracked upstream: shader-slang/slang#11004 (OPEN, milestone Q2 2026). Fix is
-// PR shader-slang/slang#11234 (still draft/unmerged as of 2026-05-29, so not in
-// any release — latest is v2026.10). Note #10827 (`__func_extension`) is a
-// different feature and does NOT fix this. Drop the workaround once #11234
-// merges and ships in a release we build against.
+// `ParametricCurve3D` solves closest-point-on-curve per pixel: bracket sampling,
+// then Newton. t* gets its implicit-function derivative so the frame is exact.
+// Tangents are finite differences: `__fwd_diff` on an interface-constrained
+// generic's method crashes slangc (shader-slang/slang#11004).
 
 public interface ICurve3D {
     [Differentiable]
     float3 eval(float t);
 }
 
-public struct ParametricCurve3D<C: ICurve3D> : IPath3D {
+struct SectionAxes : IDifferentiable {
+    float3 right;
+    float3 up;
+    float3 forward;
+}
+
+// frameFromForwardUp, but differentiable in `tan`.
+[Differentiable]
+SectionAxes sectionAxes(float3 tan, no_diff float3 upHint) {
+    let degenerate = dot(tan, tan) <= 1e-20;
+    let forward = normalize(degenerate ? float3(0, 0, 1) : tan);
+    let rc = cross(forward, upHint);
+    let parallel = dot(rc, rc) <= 1e-20;
+    let fallback = no_diff(frameFromForward(forward));
+    SectionAxes a;
+    a.right = normalize(parallel ? fallback.right : rc);
+    a.up = cross(a.right, forward);
+    a.forward = forward;
+    return a;
+}
+
+public struct ParametricCurve3D<C: ICurve3D, let SAMPLES: int = 16, let NEWTON_ITERS: int = 8> : IPath3D {
     public no_diff C curve;
     public no_diff float tMin;
     public no_diff float tMax;
@@ -179,75 +181,84 @@ public struct ParametricCurve3D<C: ICurve3D> : IPath3D {
     [Differentiable] [NoDiffThis]
     public PathQuery query(float3 p) {
         let pConst = detach(p);
-        let dt = 1e-3;
+        // FD step and endpoint tolerance, relative to the parameter span.
+        let h = max(tMax - tMin, 1e-6) * 1e-4;
 
-        // Bracket: 16 equispaced samples in [tMin, tMax].
         var bestT = tMin;
         var bestSq = 1.0e30;
         [ForceUnroll]
-        for (int i = 0; i < 16; ++i) {
-            let tSample = lerp(tMin, tMax, float(i) / 15.0);
+        for (int i = 0; i < SAMPLES; ++i) {
+            let tSample = lerp(tMin, tMax, float(i) / float(max(SAMPLES - 1, 1)));
             let pos = no_diff(curve.eval(tSample));
             let toP = pConst - pos;
             let sq = dot(toP, toP);
             if (sq < bestSq) { bestSq = sq; bestT = tSample; }
         }
 
-        // Newton refine: solve dot(c(t)-p, c'(t)) = 0. The curvature term in
-        // the denominator is important; the older Gauss-Newton-only update can
-        // leave a large axial residual, which turns the swept section into
-        // false sheets during raymarching.
+        // Newton on g(t) = (c(t) - p)·c'(t); Gauss-Newton where g' <= 0.
+        // One extra pass leaves step/denom at the final t for the implicit term.
         var t = bestT;
+        var tanStar = float3(0.0);
+        var denomStar = 1.0;
         [ForceUnroll]
-        for (int i = 0; i < 8; ++i) {
-            let tPrev = max(tMin, t - dt);
-            let tNext = min(tMax, t + dt);
-            let span = max(tNext - tPrev, 1e-6);
+        for (int i = 0; i <= NEWTON_ITERS; ++i) {
+            let tPrev = max(tMin, t - h);
+            let tNext = min(tMax, t + h);
             let leftSpan = t - tPrev;
             let rightSpan = tNext - t;
             let posPrev = no_diff(curve.eval(tPrev));
             let pos0 = no_diff(curve.eval(t));
             let posNext = no_diff(curve.eval(tNext));
-            let tan = (posNext - posPrev) / span;
+            let tan = (posNext - posPrev) / max(tNext - tPrev, h);
             let accel = (leftSpan > 0.0 && rightSpan > 0.0)
-                ? (posNext - 2.0 * pos0 + posPrev) / max(leftSpan * rightSpan, 1e-9)
+                ? (posNext - 2.0 * pos0 + posPrev) / (leftSpan * rightSpan)
                 : float3(0.0);
             let toP = pConst - pos0;
             let gnDenom = max(dot(tan, tan), 1e-9);
             let newtonDenom = dot(tan, tan) - dot(toP, accel);
             let denom = newtonDenom > 1e-6 ? newtonDenom : gnDenom;
-            t = clamp(t + dot(toP, tan) / denom, tMin, tMax);
+            if (i < NEWTON_ITERS) {
+                t = clamp(t + dot(toP, tan) / denom, tMin, tMax);
+            } else {
+                tanStar = tan;
+                denomStar = denom;
+            }
         }
 
-        // Final differentiable eval at t* (treated as constant w.r.t. p).
-        let tStar = detach(t);
-        let posStar = curve.eval(tStar);
-        let tPrev = max(tMin, tStar - dt);
-        let tNext = min(tMax, tStar + dt);
-        let tan = no_diff((curve.eval(tNext) - curve.eval(tPrev)) / max(tNext - tPrev, 1e-6));
-        let perp = p - posStar;
-        let f = no_diff(frameFromForwardUp(tan, upHint));
-        let dir = f.forward;
+        // dt*/dp = c'/g' at an interior optimum; 0 when clamped to an endpoint.
+        let interior = t > tMin && t < tMax;
+        let dtdp = interior ? tanStar / denomStar : float3(0.0);
+        let tStar = detach(t) + dot(p - pConst, dtdp);
 
-        // alongDist: how far past the parametric endpoints we are. Newton was
-        // clamped to [tMin, tMax], so `tStar - tMax`-style formulas always read
-        // 0; instead detect boundary cases and take only the outward axial
-        // component. At convergence inside the range, perp ⊥ dir (the
-        // optimality condition), so axial ≈ 0 there.
-        let axial = dot(perp, dir);
+        let posStar = curve.eval(tStar);
+        let tPrev = max(tMin, tStar - h);
+        let tNext = min(tMax, tStar + h);
+        let tan = (curve.eval(tNext) - curve.eval(tPrev)) / max(tNext - tPrev, h);
+        let f = sectionAxes(tan, upHint);
+        let perp = p - posStar;
+
+        // Outward axial overshoot past a clamped endpoint; ~0 in the interior.
+        let axial = dot(perp, f.forward);
         PathQuery q;
         q.perpCoords = float2(dot(perp, f.right), dot(perp, f.up));
-        q.alongDist = tStar <= tMin + 1e-3
+        q.alongDist = t <= tMin + h
             ? max(0.0, -axial)
-            : (tStar >= tMax - 1e-3 ? max(0.0, axial) : 0.0);
+            : (t >= tMax - h ? max(0.0, axial) : 0.0);
         return q;
     }
 }
 
-public ParametricCurve3D<C> parametricCurve3D<C: ICurve3D>(
-    C curve, no_diff float tMin, no_diff float tMax, no_diff float3 upHint
+public ParametricCurve3D<C, 16, 8> parametricCurve3D<C: ICurve3D>(
+    C curve, float tMin, float tMax, float3 upHint
 ) {
-    ParametricCurve3D<C> result;
+    return parametricCurve3DN<C, 16, 8>(curve, tMin, tMax, upHint);
+}
+
+// Same, with explicit bracket-sample and Newton-iteration counts.
+public ParametricCurve3D<C, SAMPLES, NEWTON_ITERS> parametricCurve3DN<C: ICurve3D, let SAMPLES: int, let NEWTON_ITERS: int>(
+    C curve, float tMin, float tMax, float3 upHint
+) {
+    ParametricCurve3D<C, SAMPLES, NEWTON_ITERS> result;
     result.curve = curve;
     result.tMin = tMin;
     result.tMax = tMax;
