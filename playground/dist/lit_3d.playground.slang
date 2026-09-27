@@ -2518,8 +2518,6 @@ public struct Polyline3D<let N: int> : IPath3D {
         PathQuery best;
         best.perpCoords = float2(0);
         best.alongDist = 1e9;
-        var bestArc = 0.0;
-        var arcStart = 0.0;
         [ForceUnroll]
         for (int i = 0; i < N - 1; ++i) {
             LineSegment3D seg;
@@ -2527,21 +2525,17 @@ public struct Polyline3D<let N: int> : IPath3D {
             seg.b = points[i + 1];
             seg.upHint = upHint;
             let q = seg.query(p);
-            let ba = seg.b - seg.a;
-            let segLen = no_diff(length(ba));
-            // Nearest centreline segment wins; the section is not min'd across
-            // segments, so wide non-circular sections can seam near joints.
+            // Nearest centreline segment wins, so the field jumps near convex joints;
+            // min `extruded` over the segments instead if you need it exact.
             let outside = max(q.alongDist, 0.0);
             let sq = dot(q.perpCoords, q.perpCoords) + outside * outside;
             if (sq < bestSq) {
                 bestSq = sq;
                 best = q;
-                bestArc = arcStart + dot(p - seg.a, ba) / max(segLen, 1e-10);
             }
-            arcStart += segLen;
         }
-        // Signed distance to the polyline's two end caps, measured along it.
-        best.alongDist = max(-bestArc, bestArc - arcStart);
+        // The chosen segment's own signed cap distance: exact for that segment,
+        // conservative inside near joints.
         return best;
     }
 }
@@ -2659,10 +2653,14 @@ public struct ParametricCurve3D<C: ICurve3D, let SAMPLES: int = 16, let NEWTON_I
         let perp = p - posStar;
 
         // Past a clamped endpoint: outward axial overshoot. Inside: minus the
-        // chord to the nearer end, a lower bound on the arc length to its cap.
+        // distance to the nearer end-cap plane, a lower bound on the cap distance.
         let axial = dot(perp, f.forward);
-        let toEnds = min(exactLength(posStar - no_diff(curve.eval(tMin))),
-                         exactLength(posStar - no_diff(curve.eval(tMax))));
+        let c0 = no_diff(curve.eval(tMin));
+        let c1 = no_diff(curve.eval(tMax));
+        // Second-order one-sided tangents; a first-order one tilts the cap plane.
+        let n0 = no_diff(safeNormalize(4.0 * curve.eval(tMin + h) - curve.eval(tMin + 2.0 * h) - 3.0 * c0, float3(0, 0, 1)));
+        let n1 = no_diff(safeNormalize(3.0 * c1 - 4.0 * curve.eval(tMax - h) + curve.eval(tMax - 2.0 * h), float3(0, 0, 1)));
+        let toEnds = min(abs(dot(p - c0, n0)), abs(dot(p - c1, n1)));
         PathQuery q;
         q.perpCoords = float2(dot(perp, f.right), dot(perp, f.up));
         q.alongDist = t <= tMin + h
