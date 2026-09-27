@@ -24,7 +24,8 @@ public Quat quatFromAxisAngle(float3 axis, float angle) {
     return Quat(float4(axis * sin(h), cos(h)));
 }
 
-// XYZ Euler angles (intrinsic): rotate by X, then Y, then Z.
+// Extrinsic XYZ Euler angles: rotate about world X, then world Y, then world Z
+// (matrix Rz·Ry·Rx, i.e. quatMul(qz, quatMul(qy, qx))).
 [Differentiable]
 public Quat quatFromEuler(float3 anglesXYZ) {
     let h = anglesXYZ * 0.5;
@@ -157,8 +158,8 @@ public Quat quatFromMat3(float3x3 m) {
 
 // ─── 19. Coordinate frames / TBN ───────────────────────────────────────────
 
-// Not IDifferentiable: frames are only ever built in `no_diff` context
-// (`frameFromForward*`, `buildCameraBasis`), so there's nothing to differentiate.
+// Camera-style basis: right × up = −forward, so local −Z looks along `forward`.
+// Not IDifferentiable: frames are only built in `no_diff` context.
 public struct Frame3 {
     public float3 right;
     public float3 up;
@@ -190,16 +191,18 @@ public Frame3 frameFromForwardUp(float3 forwardIn, float3 hintUp) {
     return Frame3(right, cross(right, forward), forward);
 }
 
-// Pack a frame into a 3x3 matrix. Columns: (right, up, forward).
+// Local → world rotation. Columns (right, up, −forward); the transpose of
+// `lookAtMatrix`'s rotation block.
 public float3x3 frameToMatrix(Frame3 f) {
-    return float3x3(f.right.x, f.up.x, f.forward.x,
-                    f.right.y, f.up.y, f.forward.y,
-                    f.right.z, f.up.z, f.forward.z);
+    return float3x3(f.right.x, f.up.x, -f.forward.x,
+                    f.right.y, f.up.y, -f.forward.y,
+                    f.right.z, f.up.z, -f.forward.z);
 }
 
 // Build a tangent basis (TBN) from just a normal. The tangent is arbitrary
 // but stable — useful when you don't have a preferred tangent direction.
-// Frisvad's branch-free method (https://jcgt.org/published/0006/01/01/).
+// Duff et al., "Building an Orthonormal Basis, Revisited", JCGT 2017
+// (https://jcgt.org/published/0006/01/01/).
 public float3x3 tangentBasis(float3 normal) {
     let sign_ = normal.z >= 0.0 ? 1.0 : -1.0;
     let a = -1.0 / (sign_ + normal.z);
