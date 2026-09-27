@@ -33,16 +33,17 @@ uint3 pcgHash3(uint3 v) {
     return r;
 }
 
-// Float wrappers — each output uniform in [0, 1).
-static const float UINT32_NORM = 1.0 / 4294967296.0;
+// Float wrappers — each output uniform in [0, 1). Uses the top 24 bits so the
+// float conversion is exact; float(uint) of all 32 bits can round up to 1.0.
+static const float HASH24_NORM = 1.0 / 16777216.0;
 
-public float hash11(float x)    { return float(pcgHash(asuint(x))) * UINT32_NORM; }
-public float hash21(float2 p)   { return float(pcgHash2(asuint(p)).x) * UINT32_NORM; }
-public float hash31(float3 p)   { return float(pcgHash3(asuint(p)).x) * UINT32_NORM; }
+public float hash11(float x)    { return float(pcgHash(asuint(x)) >> 8u) * HASH24_NORM; }
+public float hash21(float2 p)   { return float(pcgHash2(asuint(p)).x >> 8u) * HASH24_NORM; }
+public float hash31(float3 p)   { return float(pcgHash3(asuint(p)).x >> 8u) * HASH24_NORM; }
 
-public float2 hash22(float2 p)  { return float2(pcgHash2(asuint(p)))  * UINT32_NORM; }
-public float2 hash32(float3 p)  { return float2(pcgHash3(asuint(p)).xy) * UINT32_NORM; }
-public float3 hash33(float3 p)  { return float3(pcgHash3(asuint(p)))   * UINT32_NORM; }
+public float2 hash22(float2 p)  { return float2(pcgHash2(asuint(p)) >> 8u)    * HASH24_NORM; }
+public float2 hash32(float3 p)  { return float2(pcgHash3(asuint(p)).xy >> 8u) * HASH24_NORM; }
+public float3 hash33(float3 p)  { return float3(pcgHash3(asuint(p)) >> 8u)    * HASH24_NORM; }
 
 // ─── 22. Noise ─────────────────────────────────────────────────────────────
 // All noise functions are [Differentiable]. Internally they `no_diff()` the

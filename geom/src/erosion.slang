@@ -17,9 +17,12 @@ implementing geom;
 // under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). MPL 2.0
 // applies per file, which is why the port lives in its own file rather than in
 // noise.slang — the rest of the library is unencumbered by it.
+//
+// Deliberate deltas from the reference: zero gully slope normalises to +x
+// (reference: zero vector), and epsilons are 1e-6 (reference: 1e-10).
 
-// Branchless quadratic slow-start. Matches reference smooth_start exactly:
-// 0.5*t²/s for t in [0,s], then linear t - 0.5*s past s.
+// Branchless quadratic slow-start: 0.5*t²/s on [0, s], then t - 0.5*s. Matches
+// the reference for t >= 0 (the only inputs the filter produces).
 float erosionSmoothStart(float t, float smoothing) {
     let s = max(smoothing, 1e-6);
     let tc = clamp(t, 0.0, s);
