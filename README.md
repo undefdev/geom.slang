@@ -43,7 +43,7 @@ let d   = (Circle(20.0) | Box2D(float2(15.0))).distance(p);   // operator CSG
   rounding), path extrusion along polylines and *arbitrary parametric curves*
   (closest-point solved per pixel with bracketed Newton iterations; the
   closest-point parameter carries its implicit-function derivative, so
-  autodiff normals are exact), Perlin/value/Worley noise with
+  autodiff normals stay correct for non-circular sections), Perlin/value/Worley noise with
   compile-time-unrolled FBM, Oklab, ACES, GGX, and a fast terrain erosion
   filter with analytically tracked slopes.
 

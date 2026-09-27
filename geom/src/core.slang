@@ -123,19 +123,15 @@ public float2 rotate2d(float2 p, float angle) {
     return mul(rotation2d(angle), p);
 }
 
-// Fold the negative-`axisNormal` half-plane onto the positive side: mirror
-// symmetry across the line through the origin with normal `axisNormal`
-// (hg_sdf `pReflect` with offset 0). Points already on the +side are unchanged, so model a
-// shape there and it appears reflected on the other side. `axisNormal` must be
-// unit length. Differentiable — the `min` carries a subgradient at the fold.
+// Reflect the negative-`axisNormal` half-plane onto the positive one (hg_sdf
+// `pReflect`, offset 0). `axisNormal` must be unit length.
 [Differentiable]
 public float2 mirror2d(float2 p, float2 axisNormal) {
     return p - 2.0 * min(dot(p, axisNormal), 0.0) * axisNormal;
 }
 
-// Result is centred on each cell (range [-period/2, period/2)). Pair with an
-// SDF to tile it across the plane. The cell index is piecewise constant, so
-// `no_diff(floor)` is exact for AD.
+// Tile the plane: result in [-period/2, period/2). The cell index is piecewise
+// constant, so `no_diff(floor)` is exact for AD.
 [Differentiable]
 public float2 repeat2d(float2 p, float2 period) {
     return p - period * no_diff(floor(p / period + 0.5));

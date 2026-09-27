@@ -74,9 +74,8 @@ public float3 rotate3dAxis(float3 p, float3 axis, float angle) {
     return mul(rotation3dAxis(axis, angle), p);
 }
 
-// View matrix: world → camera space, looking from `eye` toward `target` with
-// `worldUp` as the up hint. Camera space looks down −Z. Not [Differentiable]:
-// the frame's degenerate-input fallback has no meaningful derivative.
+// World → camera view matrix (camera looks down −Z). Not [Differentiable]: the
+// frame's degenerate-input fallback has no meaningful derivative.
 public float4x4 lookAtMatrix(float3 eye, float3 target, float3 worldUp) {
     let f = frameFromForwardUp(safeNormalize(target - eye, float3(0, 0, -1)), worldUp);
     return float4x4(
@@ -199,10 +198,8 @@ public float3 repeat3d(float3 p, float3 period) {
     return p - period * no_diff(floor(p / period + 0.5));
 }
 
-// Fold the negative-`axisNormal` half-space onto the positive side: mirror
-// symmetry across the plane through the origin with normal `axisNormal`
-// (hg_sdf `pReflect` with zero offset) — the 3D counterpart of `mirror2d`. Points on the +side
-// are unchanged. `axisNormal` must be unit length.
+// 3D `mirror2d`: reflect the negative-`axisNormal` half-space onto the positive
+// one (hg_sdf `pReflect`, offset 0). `axisNormal` must be unit length.
 [Differentiable]
 public float3 mirror3d(float3 p, float3 axisNormal) {
     return p - 2.0 * min(dot(p, axisNormal), 0.0) * axisNormal;

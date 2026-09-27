@@ -1,7 +1,5 @@
 #!/usr/bin/env bash
-# Compile the geom test shaders to every supported target (WGSL, GLSL, SPIR-V,
-# HLSL, Metal) and validate the WGSL with naga. The other four targets have no
-# free validator on PATH, so a clean slangc run is the check there.
+# Compile the geom test shaders to all five targets; naga validates the WGSL.
 
 set -euo pipefail
 

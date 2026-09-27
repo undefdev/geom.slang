@@ -144,19 +144,15 @@ public float2 rotate2d(float2 p, float angle) {
     return mul(rotation2d(angle), p);
 }
 
-// Fold the negative-`axisNormal` half-plane onto the positive side: mirror
-// symmetry across the line through the origin with normal `axisNormal`
-// (hg_sdf `pReflect` with offset 0). Points already on the +side are unchanged, so model a
-// shape there and it appears reflected on the other side. `axisNormal` must be
-// unit length. Differentiable — the `min` carries a subgradient at the fold.
+// Reflect the negative-`axisNormal` half-plane onto the positive one (hg_sdf
+// `pReflect`, offset 0). `axisNormal` must be unit length.
 [Differentiable]
 public float2 mirror2d(float2 p, float2 axisNormal) {
     return p - 2.0 * min(dot(p, axisNormal), 0.0) * axisNormal;
 }
 
-// Result is centred on each cell (range [-period/2, period/2)). Pair with an
-// SDF to tile it across the plane. The cell index is piecewise constant, so
-// `no_diff(floor)` is exact for AD.
+// Tile the plane: result in [-period/2, period/2). The cell index is piecewise
+// constant, so `no_diff(floor)` is exact for AD.
 [Differentiable]
 public float2 repeat2d(float2 p, float2 period) {
     return p - period * no_diff(floor(p / period + 0.5));
@@ -661,9 +657,8 @@ public float3 rotate3dAxis(float3 p, float3 axis, float angle) {
     return mul(rotation3dAxis(axis, angle), p);
 }
 
-// View matrix: world → camera space, looking from `eye` toward `target` with
-// `worldUp` as the up hint. Camera space looks down −Z. Not [Differentiable]:
-// the frame's degenerate-input fallback has no meaningful derivative.
+// World → camera view matrix (camera looks down −Z). Not [Differentiable]: the
+// frame's degenerate-input fallback has no meaningful derivative.
 public float4x4 lookAtMatrix(float3 eye, float3 target, float3 worldUp) {
     let f = frameFromForwardUp(safeNormalize(target - eye, float3(0, 0, -1)), worldUp);
     return float4x4(
@@ -786,10 +781,8 @@ public float3 repeat3d(float3 p, float3 period) {
     return p - period * no_diff(floor(p / period + 0.5));
 }
 
-// Fold the negative-`axisNormal` half-space onto the positive side: mirror
-// symmetry across the plane through the origin with normal `axisNormal`
-// (hg_sdf `pReflect` with zero offset) — the 3D counterpart of `mirror2d`. Points on the +side
-// are unchanged. `axisNormal` must be unit length.
+// 3D `mirror2d`: reflect the negative-`axisNormal` half-space onto the positive
+// one (hg_sdf `pReflect`, offset 0). `axisNormal` must be unit length.
 [Differentiable]
 public float3 mirror3d(float3 p, float3 axisNormal) {
     return p - 2.0 * min(dot(p, axisNormal), 0.0) * axisNormal;
@@ -1444,8 +1437,7 @@ public struct Frame3 {
     public __init(float3 r, float3 u, float3 f) { right = r; up = u; forward = f; }
 }
 
-// Build an arbitrary right-handed frame with the given `forward` direction.
-// Picks an internal up reference robustly.
+// Build a `Frame3` with the given `forward` and an arbitrary robust up.
 public Frame3 frameFromForward(float3 forwardIn) {
     let forward = safeNormalize(forwardIn, float3(0, 0, 1));
     // Standard trick: use world-up unless `forward` is too parallel to it.
@@ -1454,8 +1446,8 @@ public Frame3 frameFromForward(float3 forwardIn) {
     return Frame3(right, cross(right, forward), forward);
 }
 
-// Build a right-handed frame with the given `forward` direction and a
-// preferred up hint. Falls back to `frameFromForward` if the hint is parallel.
+// Build a `Frame3` with the given `forward` and up hint; falls back to
+// `frameFromForward` if the hint is parallel.
 // Branchless `?:` so per-pixel callers (LineSegment3D.query, buildCameraBasis)
 // don't pay divergence when only some lanes hit the degenerate case.
 public Frame3 frameFromForwardUp(float3 forwardIn, float3 hintUp) {
@@ -1476,10 +1468,8 @@ public float3x3 frameToMatrix(Frame3 f) {
                     f.right.z, f.up.z, -f.forward.z);
 }
 
-// Build a tangent basis (TBN) from just a normal. The tangent is arbitrary
-// but stable — useful when you don't have a preferred tangent direction.
-// Duff et al., "Building an Orthonormal Basis, Revisited", JCGT 2017
-// (https://jcgt.org/published/0006/01/01/).
+// Stable TBN from a normal alone (Duff et al., JCGT 2017,
+// https://jcgt.org/published/0006/01/01/).
 public float3x3 tangentBasis(float3 normal) {
     let sign_ = normal.z >= 0.0 ? 1.0 : -1.0;
     let a = -1.0 / (sign_ + normal.z);
@@ -2353,11 +2343,8 @@ static const float3 OKLAB_M1_INV_R0 = float3( 4.0767416621, -3.3077115913,  0.23
 static const float3 OKLAB_M1_INV_R1 = float3(-1.2684380046,  2.6097574011, -0.3413193965);
 static const float3 OKLAB_M1_INV_R2 = float3(-0.0041960863, -0.7034186147,  1.7076147010);
 
-// AD-friendly signed cube root. Identity: `cbrt(x) = x * |x|^(-2/3)`.
-// The `max(|x|, eps)` floor keeps the inverse-pow finite near zero; multiplying
-// by x gives the correct value of 0 at x = 0.
-// Avoids `sign(x) * pow(|x|, 1/3)`, whose AD derivative is NaN at x = 0
-// (Slang's pow rule divides by x), which black LMS values hit exactly.
+// cbrt(x) = x * |x|^(-2/3), floored so AD stays finite at 0, where
+// `sign(x) * pow(|x|, 1/3)` differentiates to NaN.
 [Differentiable]
 float signedCbrt(float x) {
     return x * pow(max(abs(x), 1e-20), -2.0 / 3.0);
@@ -2474,17 +2461,8 @@ public Elongated3<S> elongated3<S: IShape3D>(S s, float3 halfExtents) {
 }
 
 // ─── 26. Path extrusion ────────────────────────────────────────────────────
-// Sweep a 2D cross-section along a 3D path. Path types implement `IPath3D`,
-// returning a `PathQuery` that gives (a) the 2D coord in the plane
-// perpendicular to the path's tangent at the closest point, and (b) the
-// signed distance from the path's parametric range (0 inside, > 0 outside).
-//
-// `PathQuery` is `IDifferentiable` and `query` is `[Differentiable]`, so
-// `surfaceNormal3` / `gradient3` work correctly on `Extruded` shapes via
-// autodiff — kinks at segment endpoints and between adjacent polyline
-// segments propagate as subgradients (same idea as autodiff'ing a ReLU at
-// zero). Path geometry (segment endpoints, upHints) is `no_diff` because
-// it's constant per dispatch, not part of the per-pixel diff variable.
+// Sweep a 2D cross-section along a 3D path. `IPath3D.query` returns the 2D
+// coord in the normal plane and the signed distance to the end caps (< 0 between).
 
 public struct PathQuery : IDifferentiable {
     public float2 perpCoords;
@@ -2524,7 +2502,8 @@ public struct LineSegment3D : IPath3D {
         let f = no_diff(frameFromForwardUp(dir, upHint));
         PathQuery q;
         q.perpCoords = float2(dot(perp, f.right), dot(perp, f.up));
-        q.alongDist = max(0.0, max(-t01 * baLen, (t01 - 1.0) * baLen));
+        // Signed: negative between the caps, so the tube interior is negative.
+        q.alongDist = max(-t01 * baLen, (t01 - 1.0) * baLen);
         return q;
     }
 }
@@ -2539,6 +2518,8 @@ public struct Polyline3D<let N: int> : IPath3D {
         PathQuery best;
         best.perpCoords = float2(0);
         best.alongDist = 1e9;
+        var bestArc = 0.0;
+        var arcStart = 0.0;
         [ForceUnroll]
         for (int i = 0; i < N - 1; ++i) {
             LineSegment3D seg;
@@ -2546,14 +2527,21 @@ public struct Polyline3D<let N: int> : IPath3D {
             seg.b = points[i + 1];
             seg.upHint = upHint;
             let q = seg.query(p);
+            let ba = seg.b - seg.a;
+            let segLen = no_diff(length(ba));
             // Nearest centreline segment wins; the section is not min'd across
             // segments, so wide non-circular sections can seam near joints.
-            let sq = dot(q.perpCoords, q.perpCoords) + q.alongDist * q.alongDist;
+            let outside = max(q.alongDist, 0.0);
+            let sq = dot(q.perpCoords, q.perpCoords) + outside * outside;
             if (sq < bestSq) {
                 bestSq = sq;
                 best = q;
+                bestArc = arcStart + dot(p - seg.a, ba) / max(segLen, 1e-10);
             }
+            arcStart += segLen;
         }
+        // Signed distance to the polyline's two end caps, measured along it.
+        best.alongDist = max(-bestArc, bestArc - arcStart);
         return best;
     }
 }
@@ -2576,10 +2564,8 @@ public Extruded<P, S> extruded<P: IPath3D, S: IShape2D>(P path, S section) {
 }
 
 // ─── 27. Parametric curves (Newton + autodiff) ─────────────────────────────
-// `ParametricCurve3D` solves closest-point-on-curve per pixel: bracket sampling,
-// then Newton. t* gets its implicit-function derivative so the frame is exact.
-// Tangents are finite differences: `__fwd_diff` on an interface-constrained
-// generic's method crashes slangc (shader-slang/slang#11004).
+// Closest point per pixel by bracketing + Newton; t* carries its implicit derivative.
+// FD tangents because `__fwd_diff` on a generic's method crashes (shader-slang/slang#11004).
 
 public interface ICurve3D {
     [Differentiable]
@@ -2617,7 +2603,7 @@ public struct ParametricCurve3D<C: ICurve3D, let SAMPLES: int = 16, let NEWTON_I
     public PathQuery query(float3 p) {
         let pConst = detach(p);
         // FD step and endpoint tolerance, relative to the parameter span.
-        let h = max(tMax - tMin, 1e-6) * 1e-4;
+        let h = max(tMax - tMin, 1e-6) * 1e-3;
 
         var bestT = tMin;
         var bestSq = 1.0e30;
@@ -2651,7 +2637,7 @@ public struct ParametricCurve3D<C: ICurve3D, let SAMPLES: int = 16, let NEWTON_I
             let toP = pConst - pos0;
             let gnDenom = max(dot(tan, tan), 1e-9);
             let newtonDenom = dot(tan, tan) - dot(toP, accel);
-            let denom = newtonDenom > 1e-6 ? newtonDenom : gnDenom;
+            let denom = newtonDenom > 1e-3 * gnDenom ? newtonDenom : gnDenom;
             if (i < NEWTON_ITERS) {
                 t = clamp(t + dot(toP, tan) / denom, tMin, tMax);
             } else {
@@ -2672,13 +2658,16 @@ public struct ParametricCurve3D<C: ICurve3D, let SAMPLES: int = 16, let NEWTON_I
         let f = sectionAxes(tan, upHint);
         let perp = p - posStar;
 
-        // Outward axial overshoot past a clamped endpoint; ~0 in the interior.
+        // Past a clamped endpoint: outward axial overshoot. Inside: minus the
+        // chord to the nearer end, a lower bound on the arc length to its cap.
         let axial = dot(perp, f.forward);
+        let toEnds = min(exactLength(posStar - no_diff(curve.eval(tMin))),
+                         exactLength(posStar - no_diff(curve.eval(tMax))));
         PathQuery q;
         q.perpCoords = float2(dot(perp, f.right), dot(perp, f.up));
         q.alongDist = t <= tMin + h
             ? max(0.0, -axial)
-            : (t >= tMax - h ? max(0.0, axial) : 0.0);
+            : (t >= tMax - h ? max(0.0, axial) : -toEnds);
         return q;
     }
 }

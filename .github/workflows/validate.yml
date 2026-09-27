@@ -1,7 +1,5 @@
-# Compiles the geom test shaders to all five targets with the pinned
-# known-good slangc and validates the WGSL with naga. See README.md
-# ("Compiler") for why the Slang version is pinned. naga is pinned too so the
-# cache key below actually identifies the binary it stores.
+# Builds the test shaders for all five targets with pinned slangc and naga
+# (see README.md, "Compiler").
 name: validate
 
 on:

@@ -167,8 +167,7 @@ public struct Frame3 {
     public __init(float3 r, float3 u, float3 f) { right = r; up = u; forward = f; }
 }
 
-// Build an arbitrary right-handed frame with the given `forward` direction.
-// Picks an internal up reference robustly.
+// Build a `Frame3` with the given `forward` and an arbitrary robust up.
 public Frame3 frameFromForward(float3 forwardIn) {
     let forward = safeNormalize(forwardIn, float3(0, 0, 1));
     // Standard trick: use world-up unless `forward` is too parallel to it.
@@ -177,8 +176,8 @@ public Frame3 frameFromForward(float3 forwardIn) {
     return Frame3(right, cross(right, forward), forward);
 }
 
-// Build a right-handed frame with the given `forward` direction and a
-// preferred up hint. Falls back to `frameFromForward` if the hint is parallel.
+// Build a `Frame3` with the given `forward` and up hint; falls back to
+// `frameFromForward` if the hint is parallel.
 // Branchless `?:` so per-pixel callers (LineSegment3D.query, buildCameraBasis)
 // don't pay divergence when only some lanes hit the degenerate case.
 public Frame3 frameFromForwardUp(float3 forwardIn, float3 hintUp) {
@@ -199,10 +198,8 @@ public float3x3 frameToMatrix(Frame3 f) {
                     f.right.z, f.up.z, -f.forward.z);
 }
 
-// Build a tangent basis (TBN) from just a normal. The tangent is arbitrary
-// but stable — useful when you don't have a preferred tangent direction.
-// Duff et al., "Building an Orthonormal Basis, Revisited", JCGT 2017
-// (https://jcgt.org/published/0006/01/01/).
+// Stable TBN from a normal alone (Duff et al., JCGT 2017,
+// https://jcgt.org/published/0006/01/01/).
 public float3x3 tangentBasis(float3 normal) {
     let sign_ = normal.z >= 0.0 ? 1.0 : -1.0;
     let a = -1.0 / (sign_ + normal.z);
