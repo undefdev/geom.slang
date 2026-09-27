@@ -58,30 +58,40 @@ public float ggxGeometry(float3 n, float3 v, float3 l, float roughness) {
     return gv * gl;
 }
 
+// D·G·F / (4 (n·v)(n·l)) with the caller's F, so callers can reuse F.
+[Differentiable]
+float3 cookTorranceSpecularWithFresnel(
+    float3 n, float3 v, float3 l, float3 h, float roughness, float3 F
+) {
+    let nv = saturate(dot(n, v));
+    let nl = saturate(dot(n, l));
+    let D = ggxNDF(n, h, roughness);
+    let G = ggxGeometry(n, v, l, roughness);
+    return (D * G) * F / max(4.0 * nv * nl, 1e-7);
+}
+
 // Full Cook-Torrance specular BRDF (microfacet GGX + Smith + Schlick Fresnel).
 // Returns wavelength-dependent reflectance.
 [Differentiable]
 public float3 cookTorranceSpecular(float3 n, float3 v, float3 l, float roughness, float3 f0) {
     let h = normalize(v + l);
-    let nv = saturate(dot(n, v));
-    let nl = saturate(dot(n, l));
-    let D = ggxNDF(n, h, roughness);
-    let G = ggxGeometry(n, v, l, roughness);
     let F = fresnelSchlick(f0, saturate(dot(v, h)));
-    return (D * G) * F / max(4.0 * nv * nl, 1e-7);
+    return cookTorranceSpecularWithFresnel(n, v, l, h, roughness, F);
 }
 
-// Metallic + roughness PBR material evaluation. `metallic` ∈ [0, 1] picks
-// between dielectric (f0 = 0.04) and metallic (f0 = albedo) reflectance and
-// scales the diffuse fraction by (1 - metallic).
+// Metallic-roughness PBR (glTF 2.0 Appendix B). f0 = lerp(0.04, albedo,
+// metallic); diffuse is weighted by (1 - F)(1 - metallic) to conserve energy.
 [Differentiable]
 public float3 pbrMetallicRoughness(
     float3 n, float3 v, float3 l,
     float3 albedo, float metallic, float roughness
 ) {
+    let h = normalize(v + l);
     let f0 = lerp(float3(0.04), albedo, metallic);
-    let specular = cookTorranceSpecular(n, v, l, roughness, f0);
-    let diffuse = albedo * (1.0 - metallic) / PI;
+    let F = fresnelSchlick(f0, saturate(dot(v, h)));
+    let specular = cookTorranceSpecularWithFresnel(n, v, l, h, roughness, F);
+    let kD = (float3(1.0) - F) * (1.0 - metallic);
+    let diffuse = kD * albedo / PI;
     return (diffuse + specular) * saturate(dot(n, l));
 }
 

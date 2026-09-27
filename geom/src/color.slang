@@ -78,8 +78,8 @@ static const float3 OKLAB_M1_INV_R2 = float3(-0.0041960863, -0.7034186147,  1.70
 // AD-friendly signed cube root. Identity: `cbrt(x) = x * |x|^(-2/3)`.
 // The `max(|x|, eps)` floor keeps the inverse-pow finite near zero; multiplying
 // by x gives the correct value of 0 at x = 0.
-// `sign(x) * pow(|x|, 1/3)` would be branchless mathematically but `sign` is
-// non-differentiable at 0, blocking autodiff through Oklab.
+// Avoids `sign(x) * pow(|x|, 1/3)`, whose AD derivative is NaN at x = 0
+// (Slang's pow rule divides by x), which black LMS values hit exactly.
 [Differentiable]
 float signedCbrt(float x) {
     return x * pow(max(abs(x), 1e-20), -2.0 / 3.0);
