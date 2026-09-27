@@ -388,23 +388,27 @@ public float hexAxialDistance(float2 axialA, float2 axialB) {
 }
 
 // ─── 11. Debug / shading helpers ───────────────────────────────────────────
-// `fillSdf` / `strokeSdf` are not [Differentiable] — not because the maths
-// isn't (it's a C1 polynomial ramp) but because Slang's core module registers
-// no derivative for `smoothstep`, so marking them fails with E41022 on every
-// version we support (2026.7.1–2026.10). `vizSdf` only uses saturate / lerp /
-// select, which do have derivatives, so it is marked.
+
+// Same value as `smoothstep`, which has no registered derivative in Slang.
+[Differentiable]
+float smoothstepDiff(float e0, float e1, float x) {
+    let t = saturate((x - e0) / (e1 - e0));
+    return t * t * (3.0 - 2.0 * t);
+}
 
 // Returned colour is premultiplied by alpha — composite over a background
 // with `bg * (1.0 - fill.a) + fill.rgb`. (Don't un-premultiply with
 // `fill.rgb / fill.a`: alpha is 0 over most of the screen → NaN.)
+[Differentiable]
 public float4 fillSdf(float d, float3 color, float aaWidth) {
-    let alpha = 1.0 - smoothstep(-aaWidth * 0.5, aaWidth * 0.5, d);
+    let alpha = 1.0 - smoothstepDiff(-aaWidth * 0.5, aaWidth * 0.5, d);
     return float4(color * alpha, alpha);
 }
 
+[Differentiable]
 public float4 strokeSdf(float d, float3 color, float halfThickness, float aaWidth) {
     let band = abs(d) - halfThickness;
-    let alpha = 1.0 - smoothstep(-aaWidth * 0.5, aaWidth * 0.5, band);
+    let alpha = 1.0 - smoothstepDiff(-aaWidth * 0.5, aaWidth * 0.5, band);
     return float4(color * alpha, alpha);
 }
 

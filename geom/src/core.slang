@@ -47,17 +47,8 @@ public static const float TAN_60     = SQRT3;
 [Differentiable] public float lengthSquared(float2 v)  { return dot(v, v); }
 [Differentiable] public float lengthSquared(float3 v)  { return dot(v, v); }
 
-// `length` with an exact autodiff derivative. Slang's core-module `sqrt`
-// derivative is floored (`0.5 / sqrt(max(1e-7, x))`), so the gradient of the
-// builtin `length(v)` shrinks linearly toward 0 for |v| below ~3e-4 instead of
-// staying unit length. In an SDF the vector handed to `length` usually has
-// magnitude equal to the distance to the surface (`length(max(q, 0))` in a
-// box, the folded edge offset in the hexagons), so every sphere-traced hit
-// point (d < surfaceEpsilon) sits inside that band and the raw `gradient()`
-// comes back under-scaled. `surfaceNormal` survives because it normalises;
-// `gradient` does not. Same value as `length`; derivative v / |v|, and 0 at
-// v = 0 (a valid subgradient, like `abs` at 0). Use it wherever the argument's
-// magnitude is the distance being returned.
+// `length` with an exact AD derivative v/|v| (0 at v = 0). The builtin's sqrt
+// derivative is floored, under-scaling `gradient()` when |v| < ~3e-4.
 DifferentialPair<float> exactLength2Fwd(DifferentialPair<float2> dp) {
     let l = length(dp.p);
     return diffPair(l, l > 0.0 ? dot(dp.p, dp.d) / l : 0.0);
@@ -87,11 +78,8 @@ public float exactLength(float3 v) { return length(v); }
 }
 
 // Normalises but returns `fallback` if the input is too small for `rsqrt` to
-// be numerically stable. Deliberately not [Differentiable] — branches are fine
-// for autodiff; the problem is the fallback. Below the threshold the result is
-// an arbitrary constant with no meaningful derivative, so marking this would
-// silently hand back a zero gradient there. Callers that need AD should
-// normalise explicitly where the input is known to be non-degenerate.
+// be numerically stable. Not [Differentiable]: the fallback has no meaningful
+// derivative.
 public float2 safeNormalize(float2 v, float2 fallback) {
     let lenSq = dot(v, v);
     return lenSq > 1e-20 ? v * rsqrt(lenSq) : fallback;
@@ -103,10 +91,8 @@ public float3 safeNormalize(float3 v, float3 fallback) {
 
 // ─── 4. Angle / coord conversions ──────────────────────────────────────────
 
-// Wraps an angle to [-π, π) — round-half-up maps +π to -π. Differentiable:
-// the period index from `floor` is piecewise constant (hence `no_diff`), so
-// the derivative is exactly 1 everywhere except at the wrap boundary, where
-// autodiff pushes through a subgradient.
+// Wraps an angle to [-π, π) — round-half-up maps +π to -π. The period index
+// is piecewise constant, so `no_diff(floor)` is exact for AD.
 [Differentiable]
 public float wrapAngle(float theta) {
     return theta - TAU * no_diff(floor(theta / TAU + 0.5));
@@ -139,8 +125,7 @@ public float2 rotate2d(float2 p, float angle) {
 
 // Fold the negative-`axisNormal` half-plane onto the positive side: mirror
 // symmetry across the line through the origin with normal `axisNormal`
-// (hg_sdf `pReflect` with offset 0 — hg_sdf's `pMirror` is the 1D
-// `abs(p) - dist`). Points already on the +side are unchanged, so model a
+// (hg_sdf `pReflect` with offset 0). Points already on the +side are unchanged, so model a
 // shape there and it appears reflected on the other side. `axisNormal` must be
 // unit length. Differentiable — the `min` carries a subgradient at the fold.
 [Differentiable]
@@ -149,10 +134,8 @@ public float2 mirror2d(float2 p, float2 axisNormal) {
 }
 
 // Result is centred on each cell (range [-period/2, period/2)). Pair with an
-// SDF to tile it across the plane. Differentiable: the cell index from `floor`
-// is piecewise constant (hence `no_diff`), so the Jacobian in `p` is the
-// identity everywhere except on cell boundaries, where autodiff pushes through
-// a subgradient — a tiled shape's `gradient()` is just the inner shape's.
+// SDF to tile it across the plane. The cell index is piecewise constant, so
+// `no_diff(floor)` is exact for AD.
 [Differentiable]
 public float2 repeat2d(float2 p, float2 period) {
     return p - period * no_diff(floor(p / period + 0.5));
