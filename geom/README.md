@@ -16,6 +16,7 @@ see one stable module:
 | `src/core.slang` | constants, scalar/vector helpers, angle conversion, 2D transforms |
 | `src/sdf2.slang` | 2D SDF primitives, typed 2D shapes/combinators, hex grids, SDF viz |
 | `src/sdf3.slang` | 3D coords/transforms, 3D primitives/combinators, camera, raymarching/autodiff normals |
+| `src/rendering.slang` | ray/box intersection, Shadertoy-style camera helpers, Rayleigh/Mie phase functions |
 | `src/quat_frames.slang` | quaternions and coordinate frames/TBN |
 | `src/brdf.slang` | lighting and PBR helpers |
 | `src/noise.slang` | hashes, value/perlin/worley noise, FBM |
@@ -28,9 +29,9 @@ see one stable module:
 
 | section | what's in it |
 |---|---|
-| **Constants** | `PI`, `TAU`, `PI_2`, `PI_3`, `PI_4`, `PI_6`, `E`, `PHI`, `SQRT2`, `SQRT3`, `INV_SQRT2`, `INV_SQRT3`, `DEG_TO_RAD`, `RAD_TO_DEG`, plus `COS_30`, `SIN_30`, …, `TAN_60` (pre-bound trig at common angles, since Slang doesn't reliably fold `cos(literal)`). |
+| **Constants** | `PI`, `TAU`, `PI_2`, `PI_3`, `PI_4`, `PI_6`, `E`, `PHI`, `SQRT2`, `SQRT3`, `INV_SQRT2`, `INV_SQRT3`, `DEG_TO_RAD`, `RAD_TO_DEG`, plus `COS_30`, `SIN_30`, `COS_45`, `SIN_45`, `COS_60`, `SIN_60`, `TAN_30`, `TAN_60` (pre-bound trig at common angles, since Slang doesn't reliably fold `cos(literal)`). |
 | **Scalar helpers** | `sqr`, `cube`, `inverseLerp`, `remap` |
-| **Vector helpers** | `lengthSquared` (2D + 3D), `cross2d`, `safeNormalize` (2D + 3D) |
+| **Vector helpers** | `lengthSquared` (2D + 3D), `exactLength` (2D + 3D; `length` with an unfloored autodiff derivative, for surface distances), `cross2d`, `safeNormalize` (2D + 3D) |
 | **Angle / coords** | `wrapAngle`, `toPolar`, `fromPolar` |
 | **2D transforms** | `rotation2d` (matrix), `rotate2d`, `mirror2d`, `repeat2d` |
 | **2D SDF primitives (functional)** | `sdCircle`, `sdSegment`, `sdBox`, `sdRoundBox`, `sdHexagonPointy`, `sdHexagonFlat`, `sdRegularPolygon` |
@@ -41,24 +42,26 @@ see one stable module:
 | **Hex grid utilities** | `hexCircumradiusToApothem`, `hexApothemToCircumradius`, `hexPointyAxialToPixel`, `hexPointyPixelToAxial`, `hexFlatAxialToPixel`, `hexFlatPixelToAxial`, `hexAxialRound` (cube rounding), `hexAxialDistance` |
 | **Debug viz** | `fillSdf` (anti-aliased fill), `strokeSdf` (anti-aliased outline), `vizSdf` (signed-distance heatmap) |
 | **3D coord conversions** | `toSpherical`, `fromSpherical`, `toCylindrical`, `fromCylindrical` |
-| **3D transforms** | `rotation3dX/Y/Z`, `rotation3dAxis` (Rodrigues), `rotate3dX/Y/Z`, `rotate3dAxis`, `lookAtMatrix`, `perspective`, `orthographic` |
+| **3D transforms** | `rotation3dX`, `rotation3dY`, `rotation3dZ`, `rotation3dAxis` (Rodrigues), `rotate3dX/Y/Z`, `rotate3dAxis`, `lookAtMatrix` (camera looks down −Z), `perspective`, `orthographic` |
 | **3D SDF primitives** | `sdSphere`, `sdBox`, `sdRoundBox` (overloads of the 2D versions), `sdEllipsoid`, `sdCylinder`, `sdCapsule`, `sdTorus`, `sdOctahedron`, `sdHexPrism`, `sdPlane` |
 | **3D domain transforms** | `repeat3d`, `mirror3d`, `opExtrudeY` (2D SDF → 3D), `opRevolveY` (2D SDF → axially-symmetric 3D) |
 | **3D shape interface** | `IShape3D` |
 | **3D typed primitives** | `Sphere`, `Box3D`, `RoundBox3D`, `Ellipsoid`, `Cylinder`, `Capsule`, `Torus`, `Octahedron`, `HexPrism`, `Plane` |
-| **3D typed combinators** | `Union3`, `Intersect3`, `Subtract3`, `SmoothUnion3`, `SmoothIntersect3`, `SmoothSubtract3`, `Translated3`, `RotatedX/Y/Z`, `RotatedQ` (quaternion, caches the inverse), `Scaled3`, `Onion3` plus lowercase helpers. Operators `\|`, `&`, `-` overloaded same as 2D |
+| **3D typed combinators** | `Union3`, `Intersect3`, `Subtract3`, `SmoothUnion3`, `SmoothIntersect3`, `SmoothSubtract3`, `Translated3`, `RotatedX`, `RotatedY`, `RotatedZ`, `RotatedQ` (quaternion, caches the inverse), `Scaled3`, `Onion3` plus lowercase helpers. Operators `\|`, `&`, `-` overloaded same as 2D |
 | **Raymarching + autodiff** | `Ray3`, `Hit3`, `CameraBasis`, `buildCameraBasis`, `cameraRayFrom`, `cameraRay3` (one-shot), `gradient2`/`gradient3` (backward autodiff), `surfaceNormal3` (autodiff normal), `estimateNormal3` (central-diff fallback), `raymarchHit3`/`raymarchFixedHit3<S, let MAX_STEPS>` (hit-only sphere tracing), `withSurfaceNormal3` (adds an AD normal to a hit), `raymarch3`/`raymarchFixed3<S, let MAX_STEPS>` (convenience wrappers that return hit + AD normal) |
-| **Quaternions** | `Quat`, `quatIdentity`, `quatFromAxisAngle`, `quatFromEuler`, `quatFromTo`, `quatMul`, `quatConj`, `quatNormalize`, `quatDot`, `quatLengthSquared`, `slerpQ`, `rotateByQuat`, `quatToMat3`, `quatFromMat3` |
-| **Coordinate frames / TBN** | `Frame3`, `frameFromForward`, `frameFromForwardUp`, `frameToMatrix`, `tangentBasis` (Frisvad branch-free TBN from a normal) |
-| **BRDFs** | `lambertDiffuse`, `lambertDiffuseEnergy`, `blinnPhongSpecular`, `fresnelSchlick` (RGB f0), `ggxNDF`, `ggxGeometry` (Smith-Schlick), `cookTorranceSpecular`, `pbrMetallicRoughness` (metallic + roughness combiner) |
+| **Quaternions** | `Quat`, `quatIdentity`, `quatFromAxisAngle`, `quatFromEuler` (extrinsic XYZ: world X, then Y, then Z), `quatFromTo`, `quatMul`, `quatConj`, `quatNormalize`, `quatDot`, `quatLengthSquared`, `slerpQ`, `rotateByQuat`, `quatToMat3`, `quatFromMat3` |
+| **Coordinate frames / TBN** | `Frame3` (camera-style: right × up = −forward), `frameFromForward`, `frameFromForwardUp`, `frameToMatrix` (rotation with columns right, up, −forward), `tangentBasis` (Duff et al. 2017 branch-free TBN from a normal) |
+| **BRDFs** | `lambertDiffuse`, `lambertDiffuseEnergy`, `blinnPhongSpecular`, `fresnelSchlick` (RGB f0), `ggxNDF`, `ggxGeometry` (Smith-Schlick), `cookTorranceSpecular`, `pbrMetallicRoughness` (glTF metallic-roughness, energy-conserving (1 − F) diffuse); Filament-style terms for ports: `pow5`, `ggxDistributionLinearRoughness`, `smithGGXCorrelatedVisibility`, `fresnelSchlickUnclamped`, `fresnelSchlickScalar`, `burleyDiffuse`, `lambertBRDF`, `shadeBurleyGGX` |
+| **Rendering utilities** | `rayBoxIntersection`, `shadertoyCameraRay`, `shadertoyCameraRotation`, `phaseRayleigh`, `phaseMie` |
+| **Erosion (MPL-2.0)** | `noised2` (gradient noise + analytic derivative), `fractalNoised2<OCTAVES>`, `phacelleNoise2`, `ErosionParams` (+ `defaults()`), `ErosionResult`, `erosionFilter2<OCTAVES>` |
 | **Hashes** | `pcgHash`, `pcgHash2`, `pcgHash3` (integer); `hash11`, `hash21`, `hash31`, `hash22`, `hash32`, `hash33` (float wrappers, output ∈ [0, 1)) |
 | **Noise** | `fade5` (Perlin's C2 fade); `valueNoise2`, `valueNoise3`; `perlin2`, `perlin3` (gradient noise via random unit vectors); `worley2`, `worley3` (cellular F1 distance); `fbm2<let OCTAVES: int>`, `fbm3<let OCTAVES: int>` (compile-time-bounded fractional Brownian motion — Slang specialises and unrolls) |
 | **Colour spaces** | `rgbToHsv`/`hsvToRgb`, `rgbToHsl`/`hslToRgb`, `linearToOklab`/`oklabToLinear`, `srgbToLinear`/`linearToSrgb`, `luminance` (Rec. 709) |
 | **Tonemapping** | `reinhardTonemap`, `acesTonemap` (Narkowicz fit), `filmicTonemap` (Hejl-Burgess-Dawson; bakes in its own gamma) |
 | **Minkowski-with-AABB elongation** | `opElongate2`/`opElongate3` (free coord transforms — `p - clamp(p, -h, h)`), typed `Elongated2<S>`/`Elongated3<S>` + `elongated2`/`elongated3` helpers. Gives capsules, stadia, swept slabs, etc. as Minkowski sums of an inner SDF with an AABB |
-| **Path extrusion** | `PathQuery` struct, `IPath3D` interface, `LineSegment3D` (closed-form, ~5 ops), `Polyline3D<let N: int>` (compile-time-bounded, O(N) per pixel, segments share an `upHint`), `Extruded<P, S>` typed combinator + `extruded` helper |
-| **Parametric curves** | `ICurve3D` interface (define a curve as `[Differentiable] float3 eval(float t)`); `ParametricCurve3D<C>` solves closest-point per pixel via bracket samples + finite-difference Newton iterations, autodiff-friendly via `detach()` at the optimum; `parametricCurve3D` helper for inference. Implements `IPath3D` so the same `Extruded<P, S>` combinator wraps any user-defined parametric curve |
-| **Sampled grid fields** | `Grid2D`, `gridIndex`, `gridFetchClamped`, `gridSampleLinear`, `catmullRom`, compile-time channel `gridSampleCubicChannel<CHANNEL>`, and compile-time linear/cubic forward-difference height normals via `gridHeightNormalForward<CUBIC_HEIGHT>` over row-major `StructuredBuffer<float4>` data |
+| **Path extrusion** | `PathQuery` struct, `IPath3D` interface, `LineSegment3D` (closed-form, ~5 ops), `Polyline3D<let N: int>` (compile-time-bounded, O(N) per pixel, segments share an `upHint`; the nearest segment's frame is used, so wide non-circular sections can seam at joints), `Extruded<P, S>` typed combinator + `extruded` helper |
+| **Parametric curves** | `ICurve3D` interface (define a curve as `[Differentiable] float3 eval(float t)`); `ParametricCurve3D<C, SAMPLES = 16, NEWTON_ITERS = 8>` solves closest-point per pixel via bracket samples + finite-difference Newton iterations, with step sizes relative to the parameter range; the solved parameter carries its implicit-function derivative, so autodiff normals are exact for any cross-section. `parametricCurve3D` helper for inference, `parametricCurve3DN<C, SAMPLES, NEWTON_ITERS>` to set the counts. Implements `IPath3D` so the same `Extruded<P, S>` combinator wraps any user-defined parametric curve |
+| **Sampled grid fields** | `Grid2D`, `gridClamp`, `gridIndex`, `gridFetchClamped`, `gridChannel<CHANNEL>`, `gridSampleLinear`, `catmullRom`, compile-time channel `gridSampleCubicChannel<CHANNEL>`, `gridSampleHeight<CUBIC_HEIGHT>`, and compile-time linear/cubic forward-difference height normals via `gridHeightNormalForward<CUBIC_HEIGHT>` over row-major `StructuredBuffer<float4>` data |
 
 ## Two API styles
 
@@ -121,7 +124,7 @@ omitting it to take the `128` default needs Slang 2026.9.1+.)
 - **Functional combinators take SDF distance values, not shapes.** `opSmoothUnion(d1, d2, k)` returns a distance you can feed into another operator.
 - **Functions taking a 2D point take it first.** `sdCircle(p, radius)`, `rotate2d(p, angle)`, etc.
 - **Named constants over magic numbers.** Rather than `0.86602540`, write `COS_30` or `apothem * COS_30`.
-- **`[Differentiable]` wherever the math is — and "almost" counts.** Every `sd*`, `op*`, typed shape, and pure transform supports forward and backward autodiff, kinks and all: the `min` in a CSG union and `abs` in a symmetry fold fail only on a measure-zero set, and autodiff pushes a subgradient through them (the ReLU-at-zero move), so almost-everywhere differentiability is all you need. What stays out is code with *dead* gradients or hard branches (`wrapAngle`, `repeat2d`, `hexAxialRound`, `safeNormalize` — `floor`/branch based); their docstrings call this out.
+- **`[Differentiable]` wherever the math is.** Every `sd*`, `op*`, typed shape, and pure transform supports forward and backward autodiff, kinks included: a `min` in a union or an `abs` in a fold is non-smooth only on a measure-zero set, and autodiff pushes a subgradient through it. Lattice and period indices (`repeat2d`, `repeat3d`, `wrapAngle`, noise) use `no_diff(floor(...))`, which is exact. What stays out has no meaningful derivative: `hexAxialRound`, and the degenerate-input fallbacks of `safeNormalize`, `quatFromTo`, `slerpQ` and `lookAtMatrix`. Typed shapes are `[NoDiffThis]`: they differentiate with respect to the query point, not their parameters. Use `exactLength` for vectors whose magnitude is the returned distance; the builtin `length` has a floored derivative that under-scales `gradient()` near the surface.
 
 ## Examples
 
@@ -135,7 +138,7 @@ omitting it to take the `128` default needs Slang 2026.9.1+.)
 
 `playground/landscape.slang` — animated heightfield from `fbm2<6>`, lit by gradient-derived normals, coloured by altitude through an Oklab gradient, ACES-tonemapped + sRGB-converted. 2D top-down view.
 
-`playground/terrain_3d.slang` — same world from a 3D ray-marched perspective. Wraps the FBM heightfield as an `IShape3D` (using `no_diff()` to satisfy the `[Differentiable]` interface contract), camera orbits above the snow line, atmospheric perspective fades distant terrain into the sky.
+`playground/terrain_3d.slang` — same world from a 3D ray-marched perspective. Wraps the FBM heightfield as an `IShape3D` whose `distance` is differentiable end to end, so `surfaceNormal` works by backward autodiff; camera orbits above the snow line, atmospheric perspective fades distant terrain into the sky.
 
 `playground/extruded_3d.slang` — three side-by-side extrusion demos: hex extruded along a 4-vertex animated polyline, capsule built as `elongated3(Sphere, ...)` (sphere ⊕ AABB), and a rounded square extruded along a tilted segment.
 
@@ -167,7 +170,5 @@ Three lines. No magic numbers. The implementation of `sdHexagonPointy` lives onc
 `geom/tests/compile_test.slang` calls every public symbol in a single fragment
 entry point; `geom/tests/robustness_test.slang` exercises degenerate inputs
 (zero-length segments, parallel up hints, out-of-gamut colours).
-`scripts/validate.sh` compiles both to WGSL and runs naga over the result —
-run it after any library change. The other 4 targets (GLSL, SPIR-V, HLSL,
-Metal) compile cleanly today and can be checked with direct
-`slangc -target ...` invocations against the test entries.
+`scripts/validate.sh` compiles both to WGSL, GLSL, SPIR-V, HLSL and Metal and
+runs naga over the WGSL — run it after any library change.

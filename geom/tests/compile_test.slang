@@ -5,6 +5,30 @@ import geom;
 
 StructuredBuffer<float4> gridFieldData;
 
+// Autodiff smoke tests: forward and backward mode through functions that were
+// only ever called at the primal level.
+struct TestHelix : ICurve3D {
+    [Differentiable] [NoDiffThis]
+    float3 eval(float t) { return float3(cos(t), 0.2 * t, sin(t)); }
+}
+[Differentiable]
+float adScene2(float2 p) {
+    let q = repeat2d(p, float2(64.0)) + float2(wrapAngle(p.x), 0.0);
+    return fillSdf(sdBox(q, float2(10.0)), float3(1.0), 1.5).a
+         + strokeSdf(sdHexagonPointy(q, 8.0), float3(1.0), 1.0, 1.5).a
+         + vizSdf(sdSegment(q, float2(0.0), float2(5.0, 0.0)), 20.0).x
+         + exactLength(q);
+}
+[Differentiable]
+float adScene3(float3 p) {
+    let q = repeat3d(p, float3(4.0));
+    return sdBox(q, float3(0.5)) + opExtrudeY(sdCircle(q.xz, 0.3), q.y, 0.2)
+         + exactLength(q) + perspective(1.0, 1.5, 0.1, 100.0)[0][0] * p.x
+         + orthographic(-1, 1, -1, 1, 0.1, 100.0)[2][3] * p.y;
+}
+[Differentiable]
+float adShape<S : IShape3D>(S shape, float3 p) { return shape.distance(p); }
+
 [shader("fragment")]
 float4 fsTest(float4 pos : SV_Position) : SV_Target {
     let p = pos.xy - 256.0;
@@ -318,6 +342,10 @@ float4 fsTest(float4 pos : SV_Position) : SV_Target {
     let pe3 = opElongate3(p3, float3(0.5, 0.0, 0.5));
     let dEl2 = elongated2(Circle(20.0), float2(30.0, 0.0)).distance(p);
     let dEl3 = elongated3(Sphere(0.4), float3(1.0, 0.0, 0.0)).distance(p3);
+    let dEllT = Ellipsoid(float3(1.0, 0.5, 0.7)).distance(p3);
+    let dRB3T = RoundBox3D(float3(0.5), 0.1).distance(p3);
+    let dUn2  = union2(Circle(20.0), Box2D(float2(15.0))).distance(p);
+    let dUn3  = union3(Sphere(1.0), Box3D(float3(0.6))).distance(p3);
 
     // §26 path extrusion
     LineSegment3D seg;
@@ -337,6 +365,21 @@ float4 fsTest(float4 pos : SV_Position) : SV_Target {
     CTest c;
     let pcurve = parametricCurve3D(c, -4.0, 4.0, float3(0, 1, 0));
     let dParam = extruded(pcurve, Circle(0.1)).distance(p3);
+    TestHelix th;
+    let pcurveN = parametricCurve3DN<TestHelix, 24, 6>(th, -4.0, 4.0, float3(0, 1, 0));
+    let dParamN = extruded(pcurveN, HexagonPointy(0.1)).distance(p3);
+
+    // Autodiff smoke tests (forward + backward).
+    var dp2 = diffPair(p);
+    __bwd_diff(adScene2)(dp2, 1.0);
+    let fw2 = __fwd_diff(adScene2)(diffPair(p, float2(1.0, 0.0)));
+    var dp3 = diffPair(p3);
+    __bwd_diff(adScene3)(dp3, 1.0);
+    let fw3 = __fwd_diff(adScene3)(diffPair(p3, float3(0.0, 1.0, 0.0)));
+    let fwShape = __fwd_diff(adShape<Extruded<ParametricCurve3D<TestHelix, 16, 8>, HexagonPointy>>)(
+        extruded(parametricCurve3D(th, -4.0, 4.0, float3(0, 1, 0)), HexagonPointy(0.1)),
+        diffPair(p3, float3(1.0, 0.0, 0.0)));
+    let gHelix = extruded(pcurveN, HexagonPointy(0.1)).gradient(p3);
 
     // §28 phacelle + erosion filter
     let nd       = noised2(p);
@@ -386,7 +429,9 @@ float4 fsTest(float4 pos : SV_Position) : SV_Target {
     let totalH = nd.x + fnd.y + phacelle.z + erodedV + epDef.strength
                + float(gridIdx) + gridCell.w + gridCh + gridLinear.y + gridCubic
                + gridCR + gridH + gridNormalLinear.y + gridNormalCubic.y;
-    let total = totalA + totalB + totalC + totalD + totalE + totalF + totalG + totalH;
+    let totalI = dEllT + dRB3T + dUn2 + dUn3 + dParamN
+               + dp2.d.x + fw2.d + dp3.d.y + fw3.d + fwShape.d + gHelix.z;
+    let total = totalI + totalA + totalB + totalC + totalD + totalE + totalF + totalG + totalH;
 
     return float4(total, total, total, 1.0);
 }

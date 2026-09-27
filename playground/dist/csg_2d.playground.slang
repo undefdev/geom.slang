@@ -68,13 +68,39 @@ public static const float TAN_60     = SQRT3;
 [Differentiable] public float lengthSquared(float2 v)  { return dot(v, v); }
 [Differentiable] public float lengthSquared(float3 v)  { return dot(v, v); }
 
+// `length` with an exact AD derivative v/|v| (0 at v = 0). The builtin's sqrt
+// derivative is floored, under-scaling `gradient()` when |v| < ~3e-4.
+DifferentialPair<float> exactLength2Fwd(DifferentialPair<float2> dp) {
+    let l = length(dp.p);
+    return diffPair(l, l > 0.0 ? dot(dp.p, dp.d) / l : 0.0);
+}
+DifferentialPair<float> exactLength3Fwd(DifferentialPair<float3> dp) {
+    let l = length(dp.p);
+    return diffPair(l, l > 0.0 ? dot(dp.p, dp.d) / l : 0.0);
+}
+void exactLength2Bwd(inout DifferentialPair<float2> dp, float dOut) {
+    let l = length(dp.p);
+    dp = diffPair(dp.p, l > 0.0 ? dp.p * (dOut / l) : float2(0.0));
+}
+void exactLength3Bwd(inout DifferentialPair<float3> dp, float dOut) {
+    let l = length(dp.p);
+    dp = diffPair(dp.p, l > 0.0 ? dp.p * (dOut / l) : float3(0.0));
+}
+[ForwardDerivative(exactLength2Fwd)]
+[BackwardDerivative(exactLength2Bwd)]
+public float exactLength(float2 v) { return length(v); }
+[ForwardDerivative(exactLength3Fwd)]
+[BackwardDerivative(exactLength3Bwd)]
+public float exactLength(float3 v) { return length(v); }
+
 // Returns the scalar z-component of the 3D cross product.
 [Differentiable] public float cross2d(float2 a, float2 b) {
     return a.x * b.y - a.y * b.x;
 }
 
 // Normalises but returns `fallback` if the input is too small for `rsqrt` to
-// be numerically stable. Not [Differentiable]: the branch is awkward.
+// be numerically stable. Not [Differentiable]: the fallback has no meaningful
+// derivative.
 public float2 safeNormalize(float2 v, float2 fallback) {
     let lenSq = dot(v, v);
     return lenSq > 1e-20 ? v * rsqrt(lenSq) : fallback;
@@ -86,10 +112,11 @@ public float3 safeNormalize(float3 v, float3 fallback) {
 
 // ─── 4. Angle / coord conversions ──────────────────────────────────────────
 
-// Wraps an angle to [-π, π) — round-half-up maps +π to -π. Not
-// [Differentiable]: `floor` isn't.
+// Wraps an angle to [-π, π) — round-half-up maps +π to -π. The period index
+// is piecewise constant, so `no_diff(floor)` is exact for AD.
+[Differentiable]
 public float wrapAngle(float theta) {
-    return theta - TAU * floor(theta / TAU + 0.5);
+    return theta - TAU * no_diff(floor(theta / TAU + 0.5));
 }
 
 [Differentiable]
@@ -119,7 +146,7 @@ public float2 rotate2d(float2 p, float angle) {
 
 // Fold the negative-`axisNormal` half-plane onto the positive side: mirror
 // symmetry across the line through the origin with normal `axisNormal`
-// (hg_sdf `pMirror`). Points already on the +side are unchanged, so model a
+// (hg_sdf `pReflect` with offset 0). Points already on the +side are unchanged, so model a
 // shape there and it appears reflected on the other side. `axisNormal` must be
 // unit length. Differentiable — the `min` carries a subgradient at the fold.
 [Differentiable]
@@ -128,9 +155,11 @@ public float2 mirror2d(float2 p, float2 axisNormal) {
 }
 
 // Result is centred on each cell (range [-period/2, period/2)). Pair with an
-// SDF to tile it across the plane. Not [Differentiable]: `floor` isn't.
+// SDF to tile it across the plane. The cell index is piecewise constant, so
+// `no_diff(floor)` is exact for AD.
+[Differentiable]
 public float2 repeat2d(float2 p, float2 period) {
-    return p - period * floor(p / period + 0.5);
+    return p - period * no_diff(floor(p / period + 0.5));
 }
 
 
@@ -146,14 +175,14 @@ public float sdSegment(float2 p, float2 a, float2 b) {
     let pa = p - a;
     let ba = b - a;
     let h = saturate(dot(pa, ba) / max(dot(ba, ba), 1e-20));
-    return length(pa - ba * h);
+    return exactLength(pa - ba * h);
 }
 
 // Axis-aligned box centred at origin, full size = 2 * halfSize.
 [Differentiable]
 public float sdBox(float2 p, float2 halfSize) {
     let q = abs(p) - halfSize;
-    return length(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0);
+    return exactLength(max(q, float2(0.0))) + min(max(q.x, q.y), 0.0);
 }
 
 [Differentiable]
@@ -177,7 +206,7 @@ public float sdHexagonPointy(float2 pIn, float apothem) {
     var p = abs(pIn);
     p = p - 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
     p = p - float2(apothem, clamp(p.y, -k.z * apothem, k.z * apothem));
-    return length(p) * sign(p.x);
+    return exactLength(p) * sign(p.x);
 }
 
 // Flat-top regular hexagon. apothem = perpendicular distance centre → flat edge.
@@ -190,7 +219,7 @@ public float sdHexagonFlat(float2 pIn, float apothem) {
     var p = abs(pIn);
     p = p - 2.0 * min(dot(k.xy, p), 0.0) * k.xy;
     p = p - float2(clamp(p.x, -k.z * apothem, k.z * apothem), apothem);
-    return length(p) * sign(p.y);
+    return exactLength(p) * sign(p.y);
 }
 
 // Regular n-gon centred at origin with one vertex along +y (n = 6 matches
@@ -212,7 +241,7 @@ public float sdRegularPolygon(float2 p, float circumradius, int sides) {
     var q = length(p) * float2(cos(bn), abs(sin(bn)));
     q = q - circumradius * acs;
     q.y = q.y + clamp(-q.y, 0.0, circumradius * acs.y);
-    return length(q) * sign(q.x);
+    return exactLength(q) * sign(q.x);
 }
 
 // ─── 7. 2D CSG operators ───────────────────────────────────────────────────
@@ -523,21 +552,31 @@ public float hexAxialDistance(float2 axialA, float2 axialB) {
 
 // ─── 11. Debug / shading helpers ───────────────────────────────────────────
 
+// Same value as `smoothstep`, which has no registered derivative in Slang.
+[Differentiable]
+float smoothstepDiff(float e0, float e1, float x) {
+    let t = saturate((x - e0) / (e1 - e0));
+    return t * t * (3.0 - 2.0 * t);
+}
+
 // Returned colour is premultiplied by alpha — composite over a background
 // with `bg * (1.0 - fill.a) + fill.rgb`. (Don't un-premultiply with
 // `fill.rgb / fill.a`: alpha is 0 over most of the screen → NaN.)
+[Differentiable]
 public float4 fillSdf(float d, float3 color, float aaWidth) {
-    let alpha = 1.0 - smoothstep(-aaWidth * 0.5, aaWidth * 0.5, d);
+    let alpha = 1.0 - smoothstepDiff(-aaWidth * 0.5, aaWidth * 0.5, d);
     return float4(color * alpha, alpha);
 }
 
+[Differentiable]
 public float4 strokeSdf(float d, float3 color, float halfThickness, float aaWidth) {
     let band = abs(d) - halfThickness;
-    let alpha = 1.0 - smoothstep(-aaWidth * 0.5, aaWidth * 0.5, band);
+    let alpha = 1.0 - smoothstepDiff(-aaWidth * 0.5, aaWidth * 0.5, band);
     return float4(color * alpha, alpha);
 }
 
 // Diverging ramp: inside → blue, contour → white, outside → red.
+[Differentiable]
 public float3 vizSdf(float d, float scale) {
     let t = saturate(0.5 + 0.5 * d / scale);
     let inside  = float3(0.10, 0.30, 0.85);
@@ -555,7 +594,7 @@ public float3 vizSdf(float d, float scale) {
 [Differentiable]
 public float3 toSpherical(float3 p) {
     let r = length(p);
-    return float3(r, acos(p.y / max(r, 1e-20)), atan2(p.z, p.x));
+    return float3(r, acos(clamp(p.y / max(r, 1e-20), -1.0, 1.0)), atan2(p.z, p.x));
 }
 
 [Differentiable]
@@ -623,7 +662,8 @@ public float3 rotate3dAxis(float3 p, float3 axis, float angle) {
 }
 
 // View matrix: world → camera space, looking from `eye` toward `target` with
-// `worldUp` as the up hint.
+// `worldUp` as the up hint. Camera space looks down −Z. Not [Differentiable]:
+// the frame's degenerate-input fallback has no meaningful derivative.
 public float4x4 lookAtMatrix(float3 eye, float3 target, float3 worldUp) {
     let f = frameFromForwardUp(safeNormalize(target - eye, float3(0, 0, -1)), worldUp);
     return float4x4(
@@ -637,6 +677,7 @@ public float4x4 lookAtMatrix(float3 eye, float3 target, float3 worldUp) {
 // Right-handed perspective with clip-space depth in [0, 1] (near→0, far→1) —
 // the WebGPU/Metal/D3D convention. Pair with a depth buffer cleared to 1.0 and
 // a LESS comparison. This is *not* OpenGL's [-1, 1] z; don't reuse it for GL.
+[Differentiable]
 public float4x4 perspective(float fovYRadians, float aspect, float near, float far) {
     let f = 1.0 / tan(fovYRadians * 0.5);
     let nf = 1.0 / (near - far);          // negative (near < far)
@@ -651,6 +692,7 @@ public float4x4 perspective(float fovYRadians, float aspect, float near, float f
 // Right-handed orthographic with clip-space depth in [0, 1] (near→0, far→1) —
 // WebGPU/Metal/D3D convention, not OpenGL's [-1, 1]. (x, y stay in [-1, 1],
 // which all of those APIs share.)
+[Differentiable]
 public float4x4 orthographic(float left, float right, float bottom, float top, float near, float far) {
     let w = right - left; let h = top - bottom; let d = far - near;
     return float4x4(
@@ -672,7 +714,7 @@ public float sdSphere(float3 p, float radius) {
 [Differentiable]
 public float sdBox(float3 p, float3 halfSize) {
     let q = abs(p) - halfSize;
-    return length(max(q, float3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+    return exactLength(max(q, float3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
 [Differentiable]
@@ -737,14 +779,16 @@ public float sdPlane(float3 p, float3 normal, float distance) {
 
 // ─── 15. 3D domain transforms ──────────────────────────────────────────────
 
-// Not [Differentiable]: `floor` isn't.
+// Tile space with `period` per axis, cells centred on the lattice. The cell
+// index is piecewise constant, so `no_diff(floor)` is exact for AD.
+[Differentiable]
 public float3 repeat3d(float3 p, float3 period) {
-    return p - period * floor(p / period + 0.5);
+    return p - period * no_diff(floor(p / period + 0.5));
 }
 
 // Fold the negative-`axisNormal` half-space onto the positive side: mirror
 // symmetry across the plane through the origin with normal `axisNormal`
-// (hg_sdf `pMirror`) — the 3D counterpart of `mirror2d`. Points on the +side
+// (hg_sdf `pReflect` with zero offset) — the 3D counterpart of `mirror2d`. Points on the +side
 // are unchanged. `axisNormal` must be unit length.
 [Differentiable]
 public float3 mirror3d(float3 p, float3 axisNormal) {
@@ -756,7 +800,7 @@ public float3 mirror3d(float3 p, float3 axisNormal) {
 [Differentiable]
 public float opExtrudeY(float dXZ, float py, float halfHeight) {
     let dY = abs(py) - halfHeight;
-    return min(max(dXZ, dY), 0.0) + length(max(float2(dXZ, dY), float2(0.0)));
+    return min(max(dXZ, dY), 0.0) + exactLength(max(float2(dXZ, dY), float2(0.0)));
 }
 
 // Revolve a 2D SDF around the Y axis. The 2D query becomes (length(p.xz), p.y).
@@ -1257,7 +1301,8 @@ public Quat quatFromAxisAngle(float3 axis, float angle) {
     return Quat(float4(axis * sin(h), cos(h)));
 }
 
-// XYZ Euler angles (intrinsic): rotate by X, then Y, then Z.
+// Extrinsic XYZ Euler angles: rotate about world X, then world Y, then world Z
+// (matrix Rz·Ry·Rx, i.e. quatMul(qz, quatMul(qy, qx))).
 [Differentiable]
 public Quat quatFromEuler(float3 anglesXYZ) {
     let h = anglesXYZ * 0.5;
@@ -1390,8 +1435,8 @@ public Quat quatFromMat3(float3x3 m) {
 
 // ─── 19. Coordinate frames / TBN ───────────────────────────────────────────
 
-// Not IDifferentiable: frames are only ever built in `no_diff` context
-// (`frameFromForward*`, `buildCameraBasis`), so there's nothing to differentiate.
+// Camera-style basis: right × up = −forward, so local −Z looks along `forward`.
+// Not IDifferentiable: frames are only built in `no_diff` context.
 public struct Frame3 {
     public float3 right;
     public float3 up;
@@ -1423,16 +1468,18 @@ public Frame3 frameFromForwardUp(float3 forwardIn, float3 hintUp) {
     return Frame3(right, cross(right, forward), forward);
 }
 
-// Pack a frame into a 3x3 matrix. Columns: (right, up, forward).
+// Local → world rotation. Columns (right, up, −forward); the transpose of
+// `lookAtMatrix`'s rotation block.
 public float3x3 frameToMatrix(Frame3 f) {
-    return float3x3(f.right.x, f.up.x, f.forward.x,
-                    f.right.y, f.up.y, f.forward.y,
-                    f.right.z, f.up.z, f.forward.z);
+    return float3x3(f.right.x, f.up.x, -f.forward.x,
+                    f.right.y, f.up.y, -f.forward.y,
+                    f.right.z, f.up.z, -f.forward.z);
 }
 
 // Build a tangent basis (TBN) from just a normal. The tangent is arbitrary
 // but stable — useful when you don't have a preferred tangent direction.
-// Frisvad's branch-free method (https://jcgt.org/published/0006/01/01/).
+// Duff et al., "Building an Orthonormal Basis, Revisited", JCGT 2017
+// (https://jcgt.org/published/0006/01/01/).
 public float3x3 tangentBasis(float3 normal) {
     let sign_ = normal.z >= 0.0 ? 1.0 : -1.0;
     let a = -1.0 / (sign_ + normal.z);
@@ -1572,30 +1619,40 @@ public float ggxGeometry(float3 n, float3 v, float3 l, float roughness) {
     return gv * gl;
 }
 
+// D·G·F / (4 (n·v)(n·l)) with the caller's F, so callers can reuse F.
+[Differentiable]
+float3 cookTorranceSpecularWithFresnel(
+    float3 n, float3 v, float3 l, float3 h, float roughness, float3 F
+) {
+    let nv = saturate(dot(n, v));
+    let nl = saturate(dot(n, l));
+    let D = ggxNDF(n, h, roughness);
+    let G = ggxGeometry(n, v, l, roughness);
+    return (D * G) * F / max(4.0 * nv * nl, 1e-7);
+}
+
 // Full Cook-Torrance specular BRDF (microfacet GGX + Smith + Schlick Fresnel).
 // Returns wavelength-dependent reflectance.
 [Differentiable]
 public float3 cookTorranceSpecular(float3 n, float3 v, float3 l, float roughness, float3 f0) {
     let h = normalize(v + l);
-    let nv = saturate(dot(n, v));
-    let nl = saturate(dot(n, l));
-    let D = ggxNDF(n, h, roughness);
-    let G = ggxGeometry(n, v, l, roughness);
     let F = fresnelSchlick(f0, saturate(dot(v, h)));
-    return (D * G) * F / max(4.0 * nv * nl, 1e-7);
+    return cookTorranceSpecularWithFresnel(n, v, l, h, roughness, F);
 }
 
-// Metallic + roughness PBR material evaluation. `metallic` ∈ [0, 1] picks
-// between dielectric (f0 = 0.04) and metallic (f0 = albedo) reflectance and
-// scales the diffuse fraction by (1 - metallic).
+// Metallic-roughness PBR (glTF 2.0 Appendix B). f0 = lerp(0.04, albedo,
+// metallic); diffuse is weighted by (1 - F)(1 - metallic) to conserve energy.
 [Differentiable]
 public float3 pbrMetallicRoughness(
     float3 n, float3 v, float3 l,
     float3 albedo, float metallic, float roughness
 ) {
+    let h = normalize(v + l);
     let f0 = lerp(float3(0.04), albedo, metallic);
-    let specular = cookTorranceSpecular(n, v, l, roughness, f0);
-    let diffuse = albedo * (1.0 - metallic) / PI;
+    let F = fresnelSchlick(f0, saturate(dot(v, h)));
+    let specular = cookTorranceSpecularWithFresnel(n, v, l, h, roughness, F);
+    let kD = (float3(1.0) - F) * (1.0 - metallic);
+    let diffuse = kD * albedo / PI;
     return (diffuse + specular) * saturate(dot(n, l));
 }
 
@@ -1713,16 +1770,17 @@ uint3 pcgHash3(uint3 v) {
     return r;
 }
 
-// Float wrappers — each output uniform in [0, 1).
-static const float UINT32_NORM = 1.0 / 4294967296.0;
+// Float wrappers — each output uniform in [0, 1). Uses the top 24 bits so the
+// float conversion is exact; float(uint) of all 32 bits can round up to 1.0.
+static const float HASH24_NORM = 1.0 / 16777216.0;
 
-public float hash11(float x)    { return float(pcgHash(asuint(x))) * UINT32_NORM; }
-public float hash21(float2 p)   { return float(pcgHash2(asuint(p)).x) * UINT32_NORM; }
-public float hash31(float3 p)   { return float(pcgHash3(asuint(p)).x) * UINT32_NORM; }
+public float hash11(float x)    { return float(pcgHash(asuint(x)) >> 8u) * HASH24_NORM; }
+public float hash21(float2 p)   { return float(pcgHash2(asuint(p)).x >> 8u) * HASH24_NORM; }
+public float hash31(float3 p)   { return float(pcgHash3(asuint(p)).x >> 8u) * HASH24_NORM; }
 
-public float2 hash22(float2 p)  { return float2(pcgHash2(asuint(p)))  * UINT32_NORM; }
-public float2 hash32(float3 p)  { return float2(pcgHash3(asuint(p)).xy) * UINT32_NORM; }
-public float3 hash33(float3 p)  { return float3(pcgHash3(asuint(p)))   * UINT32_NORM; }
+public float2 hash22(float2 p)  { return float2(pcgHash2(asuint(p)) >> 8u)    * HASH24_NORM; }
+public float2 hash32(float3 p)  { return float2(pcgHash3(asuint(p)).xy >> 8u) * HASH24_NORM; }
+public float3 hash33(float3 p)  { return float3(pcgHash3(asuint(p)) >> 8u)    * HASH24_NORM; }
 
 // ─── 22. Noise ─────────────────────────────────────────────────────────────
 // All noise functions are [Differentiable]. Internally they `no_diff()` the
@@ -1910,9 +1968,12 @@ public float fbm3<let OCTAVES: int>(float3 p, no_diff float gain, no_diff float 
 // under the Mozilla Public License 2.0 (https://mozilla.org/MPL/2.0/). MPL 2.0
 // applies per file, which is why the port lives in its own file rather than in
 // noise.slang — the rest of the library is unencumbered by it.
+//
+// Deliberate deltas from the reference: zero gully slope normalises to +x
+// (reference: zero vector), and epsilons are 1e-6 (reference: 1e-10).
 
-// Branchless quadratic slow-start. Matches reference smooth_start exactly:
-// 0.5*t²/s for t in [0,s], then linear t - 0.5*s past s.
+// Branchless quadratic slow-start: 0.5*t²/s on [0, s], then t - 0.5*s. Matches
+// the reference for t >= 0 (the only inputs the filter produces).
 float erosionSmoothStart(float t, float smoothing) {
     let s = max(smoothing, 1e-6);
     let tc = clamp(t, 0.0, s);
@@ -2295,8 +2356,8 @@ static const float3 OKLAB_M1_INV_R2 = float3(-0.0041960863, -0.7034186147,  1.70
 // AD-friendly signed cube root. Identity: `cbrt(x) = x * |x|^(-2/3)`.
 // The `max(|x|, eps)` floor keeps the inverse-pow finite near zero; multiplying
 // by x gives the correct value of 0 at x = 0.
-// `sign(x) * pow(|x|, 1/3)` would be branchless mathematically but `sign` is
-// non-differentiable at 0, blocking autodiff through Oklab.
+// Avoids `sign(x) * pow(|x|, 1/3)`, whose AD derivative is NaN at x = 0
+// (Slang's pow rule divides by x), which black LMS values hit exactly.
 [Differentiable]
 float signedCbrt(float x) {
     return x * pow(max(abs(x), 1e-20), -2.0 / 3.0);
@@ -2485,7 +2546,8 @@ public struct Polyline3D<let N: int> : IPath3D {
             seg.b = points[i + 1];
             seg.upHint = upHint;
             let q = seg.query(p);
-            // 3D distance from p to this segment, squared.
+            // Nearest centreline segment wins; the section is not min'd across
+            // segments, so wide non-circular sections can seam near joints.
             let sq = dot(q.perpCoords, q.perpCoords) + q.alongDist * q.alongDist;
             if (sq < bestSq) {
                 bestSq = sq;
@@ -2505,7 +2567,7 @@ public struct Extruded<P: IPath3D, S: IShape2D> : IShape3D {
     public float distance(float3 p) {
         let q = path.query(p);
         let q2 = float2(section.distance(q.perpCoords), q.alongDist);
-        return min(max(q2.x, q2.y), 0.0) + length(max(q2, float2(0.0)));
+        return min(max(q2.x, q2.y), 0.0) + exactLength(max(q2, float2(0.0)));
     }
 }
 
@@ -2514,37 +2576,38 @@ public Extruded<P, S> extruded<P: IPath3D, S: IShape2D>(P path, S section) {
 }
 
 // ─── 27. Parametric curves (Newton + autodiff) ─────────────────────────────
-// `ICurve3D` is a parametric curve `c : float -> float3`. Implementations mark
-// `eval` as [Differentiable] so users define their curve in the natural form
-// and we get tangents for free.
-//
-// `ParametricCurve3D<C>` is an `IPath3D` that solves closest-point-on-curve
-// per pixel via two phases: (1) bracket sampling — evaluate `eval` at 16
-// equispaced t values and pick the closest as the initial guess; (2) Newton
-// iterations using finite-difference tangent + curvature to refine. After
-// convergence, `t*` is `detach()`ed so the surrounding autodiff sees it as
-// a constant — standard "implicit differentiation" trick from differentiable
-// optimisation: at the optimum, ∂t*/∂p doesn't actually contribute to the
-// SDF gradient, so detaching is mathematically correct.
-//
-// Slang note: we'd prefer `__fwd_diff(curve.eval)` for the tangent, but the
-// compiler asserts (`paramCount == callArgCount`) when `__fwd_diff` is applied
-// to a method on a generic param constrained to an interface — the bare call
-// site triggers it; no enclosing loop or `[Differentiable]` context required.
-// Finite differences keep the solve generic while still giving us the curvature
-// term needed for stable Newton convergence.
-// Tracked upstream: shader-slang/slang#11004 (OPEN, milestone Q2 2026). Fix is
-// PR shader-slang/slang#11234 (still draft/unmerged as of 2026-05-29, so not in
-// any release — latest is v2026.10). Note #10827 (`__func_extension`) is a
-// different feature and does NOT fix this. Drop the workaround once #11234
-// merges and ships in a release we build against.
+// `ParametricCurve3D` solves closest-point-on-curve per pixel: bracket sampling,
+// then Newton. t* gets its implicit-function derivative so the frame is exact.
+// Tangents are finite differences: `__fwd_diff` on an interface-constrained
+// generic's method crashes slangc (shader-slang/slang#11004).
 
 public interface ICurve3D {
     [Differentiable]
     float3 eval(float t);
 }
 
-public struct ParametricCurve3D<C: ICurve3D> : IPath3D {
+struct SectionAxes : IDifferentiable {
+    float3 right;
+    float3 up;
+    float3 forward;
+}
+
+// frameFromForwardUp, but differentiable in `tan`.
+[Differentiable]
+SectionAxes sectionAxes(float3 tan, no_diff float3 upHint) {
+    let degenerate = dot(tan, tan) <= 1e-20;
+    let forward = normalize(degenerate ? float3(0, 0, 1) : tan);
+    let rc = cross(forward, upHint);
+    let parallel = dot(rc, rc) <= 1e-20;
+    let fallback = no_diff(frameFromForward(forward));
+    SectionAxes a;
+    a.right = normalize(parallel ? fallback.right : rc);
+    a.up = cross(a.right, forward);
+    a.forward = forward;
+    return a;
+}
+
+public struct ParametricCurve3D<C: ICurve3D, let SAMPLES: int = 16, let NEWTON_ITERS: int = 8> : IPath3D {
     public no_diff C curve;
     public no_diff float tMin;
     public no_diff float tMax;
@@ -2553,75 +2616,84 @@ public struct ParametricCurve3D<C: ICurve3D> : IPath3D {
     [Differentiable] [NoDiffThis]
     public PathQuery query(float3 p) {
         let pConst = detach(p);
-        let dt = 1e-3;
+        // FD step and endpoint tolerance, relative to the parameter span.
+        let h = max(tMax - tMin, 1e-6) * 1e-4;
 
-        // Bracket: 16 equispaced samples in [tMin, tMax].
         var bestT = tMin;
         var bestSq = 1.0e30;
         [ForceUnroll]
-        for (int i = 0; i < 16; ++i) {
-            let tSample = lerp(tMin, tMax, float(i) / 15.0);
+        for (int i = 0; i < SAMPLES; ++i) {
+            let tSample = lerp(tMin, tMax, float(i) / float(max(SAMPLES - 1, 1)));
             let pos = no_diff(curve.eval(tSample));
             let toP = pConst - pos;
             let sq = dot(toP, toP);
             if (sq < bestSq) { bestSq = sq; bestT = tSample; }
         }
 
-        // Newton refine: solve dot(c(t)-p, c'(t)) = 0. The curvature term in
-        // the denominator is important; the older Gauss-Newton-only update can
-        // leave a large axial residual, which turns the swept section into
-        // false sheets during raymarching.
+        // Newton on g(t) = (c(t) - p)·c'(t); Gauss-Newton where g' <= 0.
+        // One extra pass leaves step/denom at the final t for the implicit term.
         var t = bestT;
+        var tanStar = float3(0.0);
+        var denomStar = 1.0;
         [ForceUnroll]
-        for (int i = 0; i < 8; ++i) {
-            let tPrev = max(tMin, t - dt);
-            let tNext = min(tMax, t + dt);
-            let span = max(tNext - tPrev, 1e-6);
+        for (int i = 0; i <= NEWTON_ITERS; ++i) {
+            let tPrev = max(tMin, t - h);
+            let tNext = min(tMax, t + h);
             let leftSpan = t - tPrev;
             let rightSpan = tNext - t;
             let posPrev = no_diff(curve.eval(tPrev));
             let pos0 = no_diff(curve.eval(t));
             let posNext = no_diff(curve.eval(tNext));
-            let tan = (posNext - posPrev) / span;
+            let tan = (posNext - posPrev) / max(tNext - tPrev, h);
             let accel = (leftSpan > 0.0 && rightSpan > 0.0)
-                ? (posNext - 2.0 * pos0 + posPrev) / max(leftSpan * rightSpan, 1e-9)
+                ? (posNext - 2.0 * pos0 + posPrev) / (leftSpan * rightSpan)
                 : float3(0.0);
             let toP = pConst - pos0;
             let gnDenom = max(dot(tan, tan), 1e-9);
             let newtonDenom = dot(tan, tan) - dot(toP, accel);
             let denom = newtonDenom > 1e-6 ? newtonDenom : gnDenom;
-            t = clamp(t + dot(toP, tan) / denom, tMin, tMax);
+            if (i < NEWTON_ITERS) {
+                t = clamp(t + dot(toP, tan) / denom, tMin, tMax);
+            } else {
+                tanStar = tan;
+                denomStar = denom;
+            }
         }
 
-        // Final differentiable eval at t* (treated as constant w.r.t. p).
-        let tStar = detach(t);
-        let posStar = curve.eval(tStar);
-        let tPrev = max(tMin, tStar - dt);
-        let tNext = min(tMax, tStar + dt);
-        let tan = no_diff((curve.eval(tNext) - curve.eval(tPrev)) / max(tNext - tPrev, 1e-6));
-        let perp = p - posStar;
-        let f = no_diff(frameFromForwardUp(tan, upHint));
-        let dir = f.forward;
+        // dt*/dp = c'/g' at an interior optimum; 0 when clamped to an endpoint.
+        let interior = t > tMin && t < tMax;
+        let dtdp = interior ? tanStar / denomStar : float3(0.0);
+        let tStar = detach(t) + dot(p - pConst, dtdp);
 
-        // alongDist: how far past the parametric endpoints we are. Newton was
-        // clamped to [tMin, tMax], so `tStar - tMax`-style formulas always read
-        // 0; instead detect boundary cases and take only the outward axial
-        // component. At convergence inside the range, perp ⊥ dir (the
-        // optimality condition), so axial ≈ 0 there.
-        let axial = dot(perp, dir);
+        let posStar = curve.eval(tStar);
+        let tPrev = max(tMin, tStar - h);
+        let tNext = min(tMax, tStar + h);
+        let tan = (curve.eval(tNext) - curve.eval(tPrev)) / max(tNext - tPrev, h);
+        let f = sectionAxes(tan, upHint);
+        let perp = p - posStar;
+
+        // Outward axial overshoot past a clamped endpoint; ~0 in the interior.
+        let axial = dot(perp, f.forward);
         PathQuery q;
         q.perpCoords = float2(dot(perp, f.right), dot(perp, f.up));
-        q.alongDist = tStar <= tMin + 1e-3
+        q.alongDist = t <= tMin + h
             ? max(0.0, -axial)
-            : (tStar >= tMax - 1e-3 ? max(0.0, axial) : 0.0);
+            : (t >= tMax - h ? max(0.0, axial) : 0.0);
         return q;
     }
 }
 
-public ParametricCurve3D<C> parametricCurve3D<C: ICurve3D>(
-    C curve, no_diff float tMin, no_diff float tMax, no_diff float3 upHint
+public ParametricCurve3D<C, 16, 8> parametricCurve3D<C: ICurve3D>(
+    C curve, float tMin, float tMax, float3 upHint
 ) {
-    ParametricCurve3D<C> result;
+    return parametricCurve3DN<C, 16, 8>(curve, tMin, tMax, upHint);
+}
+
+// Same, with explicit bracket-sample and Newton-iteration counts.
+public ParametricCurve3D<C, SAMPLES, NEWTON_ITERS> parametricCurve3DN<C: ICurve3D, let SAMPLES: int, let NEWTON_ITERS: int>(
+    C curve, float tMin, float tMax, float3 upHint
+) {
+    ParametricCurve3D<C, SAMPLES, NEWTON_ITERS> result;
     result.curve = curve;
     result.tMin = tMin;
     result.tMax = tMax;

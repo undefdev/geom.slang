@@ -22,22 +22,28 @@ let d   = (Circle(20.0) | Box2D(float2(15.0))).distance(p);   // operator CSG
 
 ## Why this library
 
-- **Autodiff-first.** Anything differentiable almost everywhere gets
-  `[Differentiable]`, kinks included — every `min` in a union and `abs` in a fold
-  fails only on a measure-zero set, and autodiff carries a subgradient through
-  (the ReLU-at-zero move), so almost-everywhere is enough. What stays out is code
-  with *dead* gradients (`floor`-based indexing) or hard branches, and it says so
-  in its doc comments. Surface normals come from one backward-mode pass through
-  the SDF instead of six central-difference evaluations, and the whole stack
-  stays composable for inverse-rendering and optimisation work.
+- **Autodiff-first.** SDFs, CSG operators, transforms, noise, colour and BRDF
+  math are `[Differentiable]`, kinks included. A `min` in a union or an `abs`
+  in a fold is non-smooth only on a measure-zero set, and Slang pushes a
+  subgradient through it (at an exact tie it splits the gradient evenly
+  between both operands). Lattice indices go through `no_diff(floor(...))`,
+  which is exact because they are piecewise constant. What stays out is code
+  whose output has no meaningful derivative, such as `hexAxialRound` and the
+  degenerate-input fallbacks in `safeNormalize` or `quatFromTo`; each says so
+  in its doc comment. Surface normals come from one backward-mode pass through
+  the SDF instead of six central-difference evaluations.
 - **Two API styles, one codegen.** A functional layer (`sdCircle`,
   `opSmoothUnion`, …) and a typed-generic layer (`Circle`, `SmoothUnion2<A, B>`,
   operators `|`/`&`/`-`). Slang specialises the generics at compile time, so
-  both styles emit the same machine code — pick per call site.
+  both styles emit the same machine code — pick per call site. One difference
+  under autodiff: typed shapes are `[NoDiffThis]`, so they differentiate with
+  respect to the query point only. For gradients with respect to shape
+  parameters (radius, offset, blend `k`), use the functional layer.
 - **Batteries for procedural scenes.** Hex-grid math (axial coords, cube
   rounding), path extrusion along polylines and *arbitrary parametric curves*
-  (closest-point solved per pixel with bracketed Newton iterations, made
-  autodiff-correct via `detach()`), Perlin/value/Worley noise with
+  (closest-point solved per pixel with bracketed Newton iterations; the
+  closest-point parameter carries its implicit-function derivative, so
+  autodiff normals are exact), Perlin/value/Worley noise with
   compile-time-unrolled FBM, Oklab, ACES, GGX, and a fast terrain erosion
   filter with analytically tracked slopes.
 
@@ -106,9 +112,9 @@ A versioned install with a stable symlink makes the pin painless:
 scripts/validate.sh
 ```
 
-Compiles the test shaders under `geom/tests/` to WGSL with `slangc`
-(`$SLANGC` if set, otherwise `slangc` on `PATH`) and validates the output
-with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga)
+Compiles the test shaders under `geom/tests/` to WGSL, GLSL, SPIR-V, HLSL and
+Metal with `slangc` (`$SLANGC` if set, otherwise `slangc` on `PATH`) and
+validates the WGSL with [naga](https://github.com/gfx-rs/wgpu/tree/trunk/naga)
 (`brew install naga-cli` or `cargo install naga-cli`).
 `geom/tests/compile_test.slang` exercises every public symbol;
 `geom/tests/robustness_test.slang` covers degenerate inputs. CI runs the same
