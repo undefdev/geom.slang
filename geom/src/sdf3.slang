@@ -7,7 +7,7 @@ implementing geom;
 [Differentiable]
 public float3 toSpherical(float3 p) {
     let r = length(p);
-    return float3(r, acos(p.y / max(r, 1e-20)), atan2(p.z, p.x));
+    return float3(r, acos(clamp(p.y / max(r, 1e-20), -1.0, 1.0)), atan2(p.z, p.x));
 }
 
 [Differentiable]
@@ -75,7 +75,8 @@ public float3 rotate3dAxis(float3 p, float3 axis, float angle) {
 }
 
 // View matrix: world → camera space, looking from `eye` toward `target` with
-// `worldUp` as the up hint.
+// `worldUp` as the up hint. Camera space looks down −Z. Not [Differentiable]:
+// the frame's degenerate-input fallback has no meaningful derivative.
 public float4x4 lookAtMatrix(float3 eye, float3 target, float3 worldUp) {
     let f = frameFromForwardUp(safeNormalize(target - eye, float3(0, 0, -1)), worldUp);
     return float4x4(
@@ -89,6 +90,7 @@ public float4x4 lookAtMatrix(float3 eye, float3 target, float3 worldUp) {
 // Right-handed perspective with clip-space depth in [0, 1] (near→0, far→1) —
 // the WebGPU/Metal/D3D convention. Pair with a depth buffer cleared to 1.0 and
 // a LESS comparison. This is *not* OpenGL's [-1, 1] z; don't reuse it for GL.
+[Differentiable]
 public float4x4 perspective(float fovYRadians, float aspect, float near, float far) {
     let f = 1.0 / tan(fovYRadians * 0.5);
     let nf = 1.0 / (near - far);          // negative (near < far)
@@ -103,6 +105,7 @@ public float4x4 perspective(float fovYRadians, float aspect, float near, float f
 // Right-handed orthographic with clip-space depth in [0, 1] (near→0, far→1) —
 // WebGPU/Metal/D3D convention, not OpenGL's [-1, 1]. (x, y stay in [-1, 1],
 // which all of those APIs share.)
+[Differentiable]
 public float4x4 orthographic(float left, float right, float bottom, float top, float near, float far) {
     let w = right - left; let h = top - bottom; let d = far - near;
     return float4x4(
@@ -124,7 +127,7 @@ public float sdSphere(float3 p, float radius) {
 [Differentiable]
 public float sdBox(float3 p, float3 halfSize) {
     let q = abs(p) - halfSize;
-    return length(max(q, float3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
+    return exactLength(max(q, float3(0.0))) + min(max(q.x, max(q.y, q.z)), 0.0);
 }
 
 [Differentiable]
@@ -189,14 +192,16 @@ public float sdPlane(float3 p, float3 normal, float distance) {
 
 // ─── 15. 3D domain transforms ──────────────────────────────────────────────
 
-// Not [Differentiable]: `floor` isn't.
+// Tile space with `period` per axis, cells centred on the lattice. The cell
+// index is piecewise constant, so `no_diff(floor)` is exact for AD.
+[Differentiable]
 public float3 repeat3d(float3 p, float3 period) {
-    return p - period * floor(p / period + 0.5);
+    return p - period * no_diff(floor(p / period + 0.5));
 }
 
 // Fold the negative-`axisNormal` half-space onto the positive side: mirror
 // symmetry across the plane through the origin with normal `axisNormal`
-// (hg_sdf `pMirror`) — the 3D counterpart of `mirror2d`. Points on the +side
+// (hg_sdf `pReflect` with zero offset) — the 3D counterpart of `mirror2d`. Points on the +side
 // are unchanged. `axisNormal` must be unit length.
 [Differentiable]
 public float3 mirror3d(float3 p, float3 axisNormal) {
@@ -208,7 +213,7 @@ public float3 mirror3d(float3 p, float3 axisNormal) {
 [Differentiable]
 public float opExtrudeY(float dXZ, float py, float halfHeight) {
     let dY = abs(py) - halfHeight;
-    return min(max(dXZ, dY), 0.0) + length(max(float2(dXZ, dY), float2(0.0)));
+    return min(max(dXZ, dY), 0.0) + exactLength(max(float2(dXZ, dY), float2(0.0)));
 }
 
 // Revolve a 2D SDF around the Y axis. The 2D query becomes (length(p.xz), p.y).
